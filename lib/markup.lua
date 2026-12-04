@@ -263,6 +263,43 @@ function M.Data(props)
   return M.h('script', { type = 'application/json', id = props.id }, M.json(props.value))
 end
 
+-- <Meta title="..." description="..." url="..." image="..."/> is the <head>
+-- boilerplate: charset, viewport, <title>, description, canonical link, and
+-- the Open Graph / twitter card tags. Props left out are left out (charset and
+-- viewport are always there, `viewport={false}` drops it). Children go after.
+--
+--   title, description, url (canonical + og:url), image, image_alt,
+--   site_name, type ('website'), twitter ('@handle'), theme_color, icon,
+--   viewport ('width=device-width, initial-scale=1')
+function M.Meta(props)
+  local h = M.h
+  local function meta(key, name, content)
+    if content == nil or content == false then return false end
+    return h('meta', { [key] = name, content = content })
+  end
+  local viewport = props.viewport
+  if viewport == nil then viewport = 'width=device-width, initial-scale=1' end
+  return {
+    h('meta', { charset = 'utf-8' }),
+    meta('name', 'viewport', viewport),
+    props.title and h('title', nil, props.title) or false,
+    meta('name', 'description', props.description),
+    props.url and h('link', { rel = 'canonical', href = props.url }) or false,
+    props.icon and h('link', { rel = 'icon', href = props.icon }) or false,
+    meta('name', 'theme-color', props.theme_color),
+    meta('property', 'og:type', props.type or 'website'),
+    meta('property', 'og:site_name', props.site_name),
+    meta('property', 'og:title', props.title),
+    meta('property', 'og:description', props.description),
+    meta('property', 'og:url', props.url),
+    meta('property', 'og:image', props.image),
+    meta('property', 'og:image:alt', props.image and props.image_alt),
+    meta('name', 'twitter:card', props.image and 'summary_large_image' or 'summary'),
+    meta('name', 'twitter:site', props.twitter),
+    props.children or false,
+  }
+end
+
 -- <script define:vars={{ name = value }}> declares each name in the script, as if
 -- it started w/ `const name = <value>;`:
 --

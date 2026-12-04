@@ -297,6 +297,7 @@ The host has to run the page and its actions in the same lua state (the
 | `h(tag, props, ...)` | element (`tag` string), component (function), or fragment (nil) |
 | `render(node)` | HTML string |
 | `document(node)` | `<!DOCTYPE html>` page, w/ styles (and the client script of interactive pages) |
+| `<Meta title description url image .../>` | `<head>` boilerplate: charset, viewport, `<title>`, description, canonical, og / twitter tags (also `image_alt`, `site_name`, `type`, `twitter`, `theme_color`, `icon`, `viewport={false}`; children go after) |
 | `raw(html)` | trusted HTML, rendered as is |
 | `map(list, fn)` | list of `fn(value, index)` |
 | `escape(s)` | HTML escaped string |

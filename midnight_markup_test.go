@@ -103,6 +103,13 @@ var midnightMarkupCases = []struct {
   </body>
 </html>
 return render(page)`, `<html><head><title>t</title></head><body class="x" id="y">text that ends w/ a quote&#39;s apostrophe</body></html>`},
+	// <Meta> head boilerplate
+	{`local { Meta } = require('midnight.markup'); return render(<Meta/>)`,
+		`<meta charset="utf-8"><meta content="width=device-width, initial-scale=1" name="viewport"><meta content="website" property="og:type"><meta content="summary" name="twitter:card">`},
+	{`local { Meta } = require('midnight.markup'); return render(<Meta viewport={false} title="A & B" description="d" url="https://x.dev/" image="/og.png" image_alt="pic" site_name="x" twitter="@x" theme_color="#000" icon="/i.svg"><link rel="me" href="/m"/></Meta>)`,
+		`<meta charset="utf-8"><title>A &amp; B</title><meta content="d" name="description"><link href="https://x.dev/" rel="canonical"><link href="/i.svg" rel="icon"><meta content="#000" name="theme-color"><meta content="website" property="og:type"><meta content="x" property="og:site_name"><meta content="A &amp; B" property="og:title"><meta content="d" property="og:description"><meta content="https://x.dev/" property="og:url"><meta content="/og.png" property="og:image"><meta content="pic" property="og:image:alt"><meta content="summary_large_image" name="twitter:card"><meta content="@x" name="twitter:site"><link href="/m" rel="me">`},
+	{`local { Meta } = require('midnight.markup'); return render(<Meta image_alt="no image"/>)`,
+		`<meta charset="utf-8"><meta content="width=device-width, initial-scale=1" name="viewport"><meta content="website" property="og:type"><meta content="summary" name="twitter:card">`},
 }
 
 func TestMidnightMarkup(t *testing.T) {
