@@ -1,2 +1,3 @@
 .idea
-midnight
+# the binary from `make midnight`, not cmd/midnight
+/midnight
