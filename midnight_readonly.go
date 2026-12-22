@@ -9,14 +9,22 @@ const errReadOnlyTable = "attempt to modify a read-only table"
 
 // Freeze makes the table read-only (not the tables in it, see FreezeAll). It
 // can't have a metatable set afterwards either.
-func (tb *LTable) Freeze() { tb.readOnly = true }
+func (tb *LTable) Freeze() {
+	// Next would fill these in when it first needs them, which isn't safe once
+	// the table is shared
+	tb.orderKeys()
+	if tb.dict != nil && len(tb.keys) > smallKeys {
+		tb.indexKeys()
+	}
+	tb.readOnly = true
+}
 
 // FreezeAll freezes the table and every table in it (keys and values).
 func (tb *LTable) FreezeAll() {
 	if tb.readOnly {
 		return
 	}
-	tb.readOnly = true
+	tb.Freeze()
 	freeze := func(v LValue) {
 		if t, ok := v.(*LTable); ok {
 			t.FreezeAll()

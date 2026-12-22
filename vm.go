@@ -10,10 +10,16 @@ import (
 	"strings"
 )
 
-func mainLoop(L *LState, baseframe *callFrame) {
-	var inst uint32
-	var cf *callFrame
+func mainLoop(L *LState, baseframe *callFrame) { execute(L, baseframe, nil) }
 
+func mainLoopWithContext(L *LState, baseframe *callFrame) { execute(L, baseframe, L.ctx.Done()) }
+
+// execute runs instructions until baseframe returns, or done is closed.
+//
+// midnight: the most common instructions (and the most common kinds of their
+// operands) run right here. The rest, and anything that needs a metamethod or
+// raises an error, go through jumpTable, which handles every instruction.
+func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 	if L.stack.IsEmpty() {
 		return
 	}
@@ -24,44 +30,485 @@ func mainLoop(L *LState, baseframe *callFrame) {
 		return
 	}
 
+	reg := L.reg
 	for {
-		cf = L.currentFrame
-		inst = cf.Fn.Proto.Code[cf.Pc]
-		cf.Pc++
-		if jumpTable[int(inst>>26)](L, inst, baseframe) == 1 {
+		cf := L.currentFrame
+		proto := cf.Fn.Proto
+		pc := cf.Pc
+		inst := proto.Code[pc]
+		cf.Pc = pc + 1
+		if done != nil {
+			select {
+			case <-done:
+				L.RaiseError("%s", L.ctx.Err().Error())
+				return
+			default:
+			}
+		}
+
+		lbase := cf.LocalBase
+		RA := lbase + int(inst>>18)&0xff
+		B := int(inst & 0x1ff)
+		C := int(inst>>9) & 0x1ff
+		op := int(inst >> 26)
+		switch op {
+		case OP_MOVE:
+			v := reg.array[lbase+B]
+			// this section is inlined by go-inline
+			// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+			{
+				rg := reg
+				regi := RA
+				vali := v
+				newSize := regi + 1
+				// this section is inlined by go-inline
+				// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+				{
+					requiredSize := newSize
+					if requiredSize > cap(rg.array) {
+						rg.resize(requiredSize)
+					}
+				}
+				rg.array[regi] = vali
+				if regi >= rg.top {
+					rg.top = regi + 1
+				}
+			}
+			continue
+		case OP_LOADK:
+			v := proto.Constants[int(inst&0x3ffff)]
+			// this section is inlined by go-inline
+			// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+			{
+				rg := reg
+				regi := RA
+				vali := v
+				newSize := regi + 1
+				// this section is inlined by go-inline
+				// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+				{
+					requiredSize := newSize
+					if requiredSize > cap(rg.array) {
+						rg.resize(requiredSize)
+					}
+				}
+				rg.array[regi] = vali
+				if regi >= rg.top {
+					rg.top = regi + 1
+				}
+			}
+			continue
+		case OP_GETUPVAL:
+			v := cf.Fn.Upvalues[B].Value()
+			// this section is inlined by go-inline
+			// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+			{
+				rg := reg
+				regi := RA
+				vali := v
+				newSize := regi + 1
+				// this section is inlined by go-inline
+				// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+				{
+					requiredSize := newSize
+					if requiredSize > cap(rg.array) {
+						rg.resize(requiredSize)
+					}
+				}
+				rg.array[regi] = vali
+				if regi >= rg.top {
+					rg.top = regi + 1
+				}
+			}
+			continue
+		case OP_JMP:
+			cf.Pc += int(inst&0x3ffff) - opMaxArgSbx
+			continue
+		case OP_TEST:
+			if LVAsBool(reg.array[RA]) == (C == 0) {
+				cf.Pc++
+			}
+			continue
+		case OP_GETGLOBAL:
+			if v := cf.Fn.Env.fieldAt(proto.stringConstants[int(inst&0x3ffff)], &proto.hints[pc]); v != LNil {
+				// this section is inlined by go-inline
+				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+				{
+					rg := reg
+					regi := RA
+					vali := v
+					newSize := regi + 1
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+					{
+						requiredSize := newSize
+						if requiredSize > cap(rg.array) {
+							rg.resize(requiredSize)
+						}
+					}
+					rg.array[regi] = vali
+					if regi >= rg.top {
+						rg.top = regi + 1
+					}
+				}
+				continue
+			}
+		case OP_GETTABLEKS:
+			if v := L.getFieldAt(reg.array[lbase+B], L.rkString(C), &proto.hints[pc]); v != nil {
+				// this section is inlined by go-inline
+				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+				{
+					rg := reg
+					regi := RA
+					vali := v
+					newSize := regi + 1
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+					{
+						requiredSize := newSize
+						if requiredSize > cap(rg.array) {
+							rg.resize(requiredSize)
+						}
+					}
+					rg.array[regi] = vali
+					if regi >= rg.top {
+						rg.top = regi + 1
+					}
+				}
+				continue
+			}
+		case OP_SELF:
+			self := reg.array[lbase+B]
+			if v := L.getFieldAt(self, L.rkString(C), &proto.hints[pc]); v != nil {
+				// this section is inlined by go-inline
+				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+				{
+					rg := reg
+					regi := RA
+					vali := v
+					newSize := regi + 1
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+					{
+						requiredSize := newSize
+						if requiredSize > cap(rg.array) {
+							rg.resize(requiredSize)
+						}
+					}
+					rg.array[regi] = vali
+					if regi >= rg.top {
+						rg.top = regi + 1
+					}
+				}
+				// this section is inlined by go-inline
+				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+				{
+					rg := reg
+					regi := RA + 1
+					vali := self
+					newSize := regi + 1
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+					{
+						requiredSize := newSize
+						if requiredSize > cap(rg.array) {
+							rg.resize(requiredSize)
+						}
+					}
+					rg.array[regi] = vali
+					if regi >= rg.top {
+						rg.top = regi + 1
+					}
+				}
+				continue
+			}
+		case OP_SETTABLEKS:
+			if tb, ok := reg.array[RA].(*LTable); ok && tb.setFieldAt(L.rkString(B), L.rkValue(C), &proto.hints[pc]) {
+				continue
+			}
+		case OP_GETTABLE:
+			if tb, ok := reg.array[lbase+B].(*LTable); ok {
+				if n, ok := L.rkValue(C).(LNumber); ok {
+					if i := int(n); LNumber(i) == n && i > 0 && i <= len(tb.array) {
+						if v := tb.array[i-1]; v != LNil {
+							// this section is inlined by go-inline
+							// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+							{
+								rg := reg
+								regi := RA
+								vali := v
+								newSize := regi + 1
+								// this section is inlined by go-inline
+								// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+								{
+									requiredSize := newSize
+									if requiredSize > cap(rg.array) {
+										rg.resize(requiredSize)
+									}
+								}
+								rg.array[regi] = vali
+								if regi >= rg.top {
+									rg.top = regi + 1
+								}
+							}
+							continue
+						}
+					}
+				}
+			}
+		case OP_ADD, OP_SUB, OP_MUL, OP_DIV:
+			if v1, ok := L.rkValue(B).(LNumber); ok {
+				if v2, ok := L.rkValue(C).(LNumber); ok {
+					switch op {
+					case OP_ADD:
+						v1 += v2
+					case OP_SUB:
+						v1 -= v2
+					case OP_MUL:
+						v1 *= v2
+					case OP_DIV:
+						v1 /= v2
+					}
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) SetNumber(regi int, vali LNumber) ' in '_state.go'
+					{
+						rg := reg
+						regi := RA
+						vali := v1
+						newSize := regi + 1
+						// this section is inlined by go-inline
+						// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+						{
+							requiredSize := newSize
+							if requiredSize > cap(rg.array) {
+								rg.resize(requiredSize)
+							}
+						}
+						rg.array[regi] = rg.alloc.LNumber2I(vali)
+						if regi >= rg.top {
+							rg.top = regi + 1
+						}
+					}
+					continue
+				}
+			}
+		case OP_EQ:
+			if ret, ok := equalsFast(L.rkValue(B), L.rkValue(C)); ok {
+				if ret == (RA == lbase) {
+					cf.Pc++
+				}
+				continue
+			}
+		case OP_LT, OP_LE:
+			if v1, ok := L.rkValue(B).(LNumber); ok {
+				if v2, ok := L.rkValue(C).(LNumber); ok {
+					ret := v1 < v2
+					if op == OP_LE {
+						ret = v1 <= v2
+					}
+					if ret == (RA == lbase) {
+						cf.Pc++
+					}
+					continue
+				}
+			}
+		case OP_TFORLOOP:
+			fn, ok := reg.array[RA].(*LFunction)
+			if !ok || fn.iter == nil {
+				break
+			}
+			tb, ok := reg.array[RA+1].(*LTable)
+			if !ok {
+				break
+			}
+			if k, v, ok := fn.iter(tb, reg.array[RA+2], reg.alloc); ok {
+				// this section is inlined by go-inline
+				// source function is 'func (rg *registry) SetTop(topi int) ' in '_state.go'
+				{
+					rg := reg
+					topi := RA + 3 + C
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+					{
+						requiredSize := topi
+						if requiredSize > cap(rg.array) {
+							rg.resize(requiredSize)
+						}
+					}
+					oldtopi := rg.top
+					rg.top = topi
+					for i := oldtopi; i < rg.top; i++ {
+						rg.array[i] = LNil
+					}
+					// values beyond top don't need to be valid LValues, so setting them to nil is fine
+					// setting them to nil rather than LNil lets us invoke the golang memclr opto
+					if rg.top < oldtopi {
+						nilRange := rg.array[rg.top:oldtopi]
+						for i := range nilRange {
+							nilRange[i] = nil
+						}
+					}
+					//for i := rg.top; i < oldtop; i++ {
+					//	rg.array[i] = LNil
+					//}
+				}
+				// this section is inlined by go-inline
+				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+				{
+					rg := reg
+					regi := RA + 3
+					vali := k
+					newSize := regi + 1
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+					{
+						requiredSize := newSize
+						if requiredSize > cap(rg.array) {
+							rg.resize(requiredSize)
+						}
+					}
+					rg.array[regi] = vali
+					if regi >= rg.top {
+						rg.top = regi + 1
+					}
+				}
+				if C > 1 {
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+					{
+						rg := reg
+						regi := RA + 4
+						vali := v
+						newSize := regi + 1
+						// this section is inlined by go-inline
+						// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+						{
+							requiredSize := newSize
+							if requiredSize > cap(rg.array) {
+								rg.resize(requiredSize)
+							}
+						}
+						rg.array[regi] = vali
+						if regi >= rg.top {
+							rg.top = regi + 1
+						}
+					}
+				}
+				if k != LNil {
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+					{
+						rg := reg
+						regi := RA + 2
+						vali := k
+						newSize := regi + 1
+						// this section is inlined by go-inline
+						// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+						{
+							requiredSize := newSize
+							if requiredSize > cap(rg.array) {
+								rg.resize(requiredSize)
+							}
+						}
+						rg.array[regi] = vali
+						if regi >= rg.top {
+							rg.top = regi + 1
+						}
+					}
+					cf.Pc += int(proto.Code[cf.Pc]&0x3ffff) - opMaxArgSbx
+				}
+				cf.Pc++
+				continue
+			}
+		case OP_FORLOOP:
+			if init, ok := reg.array[RA].(LNumber); ok {
+				limit, ok1 := reg.array[RA+1].(LNumber)
+				step, ok2 := reg.array[RA+2].(LNumber)
+				if ok1 && ok2 {
+					init += step
+					if (step > 0 && init <= limit) || (step <= 0 && init >= limit) {
+						v := reg.alloc.LNumber2I(init)
+						reg.array[RA] = v
+						// this section is inlined by go-inline
+						// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+						{
+							rg := reg
+							regi := RA + 3
+							vali := v
+							newSize := regi + 1
+							// this section is inlined by go-inline
+							// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+							{
+								requiredSize := newSize
+								if requiredSize > cap(rg.array) {
+									rg.resize(requiredSize)
+								}
+							}
+							rg.array[regi] = vali
+							if regi >= rg.top {
+								rg.top = regi + 1
+							}
+						}
+						cf.Pc += int(inst&0x3ffff) - opMaxArgSbx
+					} else {
+						// this section is inlined by go-inline
+						// source function is 'func (rg *registry) SetTop(topi int) ' in '_state.go'
+						{
+							rg := reg
+							topi := RA + 1
+							// this section is inlined by go-inline
+							// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+							{
+								requiredSize := topi
+								if requiredSize > cap(rg.array) {
+									rg.resize(requiredSize)
+								}
+							}
+							oldtopi := rg.top
+							rg.top = topi
+							for i := oldtopi; i < rg.top; i++ {
+								rg.array[i] = LNil
+							}
+							// values beyond top don't need to be valid LValues, so setting them to nil is fine
+							// setting them to nil rather than LNil lets us invoke the golang memclr opto
+							if rg.top < oldtopi {
+								nilRange := rg.array[rg.top:oldtopi]
+								for i := range nilRange {
+									nilRange[i] = nil
+								}
+							}
+							//for i := rg.top; i < oldtop; i++ {
+							//	rg.array[i] = LNil
+							//}
+						}
+					}
+					continue
+				}
+			}
+		}
+		if jumpTable[op](L, inst, baseframe) == 1 {
 			return
 		}
 	}
 }
 
-func mainLoopWithContext(L *LState, baseframe *callFrame) {
-	var inst uint32
-	var cf *callFrame
-
-	if L.stack.IsEmpty() {
-		return
+// equalsFast compares values that don't need a metamethod to (ok is false if
+// they might).
+func equalsFast(lhs, rhs LValue) (ret, ok bool) {
+	switch l := lhs.(type) {
+	case LNumber:
+		r, ok := rhs.(LNumber)
+		return ok && l == r, true
+	case LString:
+		r, ok := rhs.(LString)
+		return ok && l == r, true
+	case LBool, *LNilType:
+		return lhs == rhs, true
 	}
-
-	L.currentFrame = L.stack.Last()
-	if L.currentFrame.Fn.IsG {
-		callGFunction(L, false)
-		return
+	if rhs == LNil {
+		return false, true
 	}
-
-	for {
-		cf = L.currentFrame
-		inst = cf.Fn.Proto.Code[cf.Pc]
-		cf.Pc++
-		select {
-		case <-L.ctx.Done():
-			L.RaiseError("%s", L.ctx.Err().Error())
-			return
-		default:
-			if jumpTable[int(inst>>26)](L, inst, baseframe) == 1 {
-				return
-			}
-		}
-	}
+	return false, false
 }
 
 // regv is the first target register to copy the return values to.
@@ -259,8 +706,7 @@ func callGFunction(L *LState, tailcall bool) bool {
 			}
 		}
 	}
-	L.stack.Pop()
-	L.currentFrame = L.stack.Last()
+	L.popFrame()
 	return false
 }
 
@@ -1200,11 +1646,19 @@ func init() {
 				if cf.Fn == nil {
 					ls.RaiseError("attempt to call a %s value%s", fn.Type().String(), ls.callInfo(fn))
 				}
-				if ls.stack.IsFull() {
+				if ls.stackFull() {
 					ls.RaiseError("stack overflow")
 				}
-				ls.stack.Push(cf)
-				newcf := ls.stack.Last()
+				var newcf *callFrame
+				if fs, ok := ls.stack.(*fixedCallFrameStack); ok { // midnight: the default, inlined
+					newcf = &fs.array[fs.sp]
+					*newcf = cf
+					newcf.Idx = fs.sp
+					fs.sp++
+				} else {
+					ls.stack.Push(cf)
+					newcf = ls.stack.Last()
+				}
 				// this section is inlined by go-inline
 				// source function is 'func (ls *LState) initCallFrame(cf *callFrame) ' in '_state.go'
 				{
@@ -1676,7 +2130,9 @@ func init() {
 				switchToParentThread(L, n, false, true)
 				return 1
 			}
-			islast := baseframe == L.stack.Pop() || L.stack.IsEmpty()
+			islast := baseframe == L.popFrame()
+			parent := L.currentFrame
+			L.currentFrame = cf // (if copying overflows the registry, the error is in this function)
 			// this section is inlined by go-inline
 			// source function is 'func copyReturnValues(L *LState, regv, start, n, b int) ' in '_vm.go'
 			{
@@ -1783,7 +2239,7 @@ func init() {
 					}
 				}
 			}
-			L.currentFrame = L.stack.Last()
+			L.currentFrame = parent
 			if islast || L.currentFrame == nil || L.currentFrame.Fn.IsG {
 				return 1
 			}
@@ -2268,6 +2724,17 @@ func opArith(L *LState, inst uint32, baseframe *callFrame) int { //OP_ADD, OP_SU
 }
 
 func luaModulo(lhs, rhs LNumber) LNumber {
+	// midnight: math.Mod is slow, so skip it for non-negative integers that
+	// a float64 holds exactly
+	if lhs >= 0 && rhs > 0 && lhs < 1<<53 && rhs < 1<<53 {
+		if lhs < rhs {
+			return lhs
+		}
+		a, b := int64(lhs), int64(rhs)
+		if LNumber(a) == lhs && LNumber(b) == rhs {
+			return LNumber(a % b)
+		}
+	}
 	flhs := float64(lhs)
 	frhs := float64(rhs)
 	v := math.Mod(flhs, frhs)
@@ -2363,7 +2830,13 @@ func stringConcat(L *LState, total, last int) LValue {
 				return LNil
 			}
 		} else {
-			buf := make([]string, total+1)
+			var small [8]string // midnight: enough for most, without an allocation
+			buf := small[:]
+			if total < len(small) {
+				buf = small[:total+1]
+			} else {
+				buf = make([]string, total+1)
+			}
 			buf[total] = LVAsString(rhs)
 			for total > 0 {
 				lhs = L.reg.Get(i)

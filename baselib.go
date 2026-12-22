@@ -17,8 +17,11 @@ func OpenBase(L *LState) int {
 	L.SetGlobal("_VERSION", LString(LuaVersion))
 	L.SetGlobal("_GOPHER_LUA_VERSION", LString(PackageName+" "+PackageVersion))
 	basemod := L.RegisterModule("_G", baseFuncs)
-	global.RawSetString("ipairs", L.NewClosure(baseIpairs, L.NewFunction(ipairsaux)))
-	global.RawSetString("pairs", L.NewClosure(basePairs, L.NewFunction(pairsaux)))
+	// midnight: `for` loops step these without calling them
+	ipairsfn, pairsfn := L.NewFunction(ipairsaux), L.NewFunction(pairsaux)
+	ipairsfn.iter, pairsfn.iter = ipairsIter, pairsIter
+	global.RawSetString("ipairs", L.NewClosure(baseIpairs, ipairsfn))
+	global.RawSetString("pairs", L.NewClosure(basePairs, pairsfn))
 	L.Push(basemod)
 	return 1
 }
@@ -141,18 +144,51 @@ func ipairsaux(L *LState) int {
 		return 0
 	} else {
 		L.Pop(1)
-		L.Push(LNumber(i))
-		L.Push(LNumber(i))
+		n := L.alloc.LNumber2I(LNumber(i))
+		L.Push(n)
+		L.Push(n)
 		L.Push(v)
 		return 2
 	}
+}
+
+func ipairsIter(tb *LTable, key LValue, alloc *allocator) (LValue, LValue, bool) {
+	n, ok := key.(LNumber)
+	if !ok {
+		return nil, nil, false
+	}
+	i := int(n) + 1
+	v := tb.RawGetInt(i)
+	if v == LNil {
+		return LNil, LNil, true
+	}
+	return alloc.LNumber2I(LNumber(i)), v, true
+}
+
+func pairsIter(tb *LTable, key LValue, alloc *allocator) (LValue, LValue, bool) {
+	// the array part, like Next does it
+	i := 0
+	if n, ok := key.(LNumber); ok {
+		if i = int(n); LNumber(i) != n || i < 1 {
+			i = len(tb.array)
+		}
+	} else if key != LNil {
+		i = len(tb.array)
+	}
+	for ; i < len(tb.array); i++ {
+		if v := tb.array[i]; v != LNil {
+			return alloc.LNumber2I(LNumber(i + 1)), v, true
+		}
+	}
+	k, v := tb.Next(key)
+	return k, v, true
 }
 
 func baseIpairs(L *LState) int {
 	tb := L.CheckTable(1)
 	L.Push(L.Get(UpvalueIndex(1)))
 	L.Push(tb)
-	L.Push(LNumber(0))
+	L.pushNumber(LNumber(0))
 	return 3
 }
 
@@ -335,7 +371,7 @@ func baseSelect(L *LState) int {
 		if string(lv) != "#" {
 			L.ArgError(1, "invalid string '"+string(lv)+"'")
 		}
-		L.Push(LNumber(L.GetTop() - 1))
+		L.pushNumber(LNumber(L.GetTop() - 1))
 		return 1
 	}
 	return 0
@@ -414,7 +450,7 @@ func baseToNumber(L *LState) int {
 			if v, err := strconv.ParseFloat(str, LNumberBit); err != nil {
 				L.Push(LNil)
 			} else {
-				L.Push(LNumber(v))
+				L.pushNumber(LNumber(v))
 			}
 		} else {
 			if noBase && strings.HasPrefix(strings.ToLower(str), "0x") {
@@ -423,7 +459,7 @@ func baseToNumber(L *LState) int {
 			if v, err := strconv.ParseInt(str, base, LNumberBit); err != nil {
 				L.Push(LNil)
 			} else {
-				L.Push(LNumber(v))
+				L.pushNumber(LNumber(v))
 			}
 		}
 	default:

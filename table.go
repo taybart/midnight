@@ -6,6 +6,18 @@ package lua
 const defaultArrayCap = 4
 const defaultHashCap = 0
 
+// smallKeys is the most keys a table finds a key in by scanning them. With more,
+// it indexes them in a map: until then a scan is faster than hashing, and most
+// tables never allocate a map.
+const smallKeys = 8
+
+// strField is a string key and its value (LNil if it was deleted: it keeps its
+// place, like in keys).
+type strField struct {
+	key   string
+	value LValue
+}
+
 type lValueArraySorter struct {
 	L      *LState
 	Fn     *LFunction
@@ -44,7 +56,7 @@ func newLTable(acap int, hcap int) *LTable {
 		tb.array = make([]LValue, 0, acap)
 	}
 	if hcap != 0 {
-		tb.strdict = make(map[string]LValue, hcap)
+		tb.fields = make([]strField, 0, hcap)
 	}
 	return tb
 }
@@ -209,45 +221,79 @@ func (tb *LTable) RawSetInt(key int, value LValue) {
 // RawSetString sets a given LValue to a given string index without the __newindex metamethod.
 func (tb *LTable) RawSetString(key string, value LValue) {
 	tb.checkWritable() // midnight: read-only tables
-	if tb.strdict == nil {
-		tb.strdict = make(map[string]LValue, defaultHashCap)
+	if i := tb.findField(key); i >= 0 {
+		tb.fields[i].value = value
+	} else if value != LNil {
+		tb.addField(key, value)
 	}
-
-	if value == LNil {
-		// TODO tb.keys and tb.k2i should also be removed
-		if _, ok := tb.strdict[key]; ok {
-			tb.indexKeys() // (so a deleted key keeps its place in keys)
-			delete(tb.strdict, key)
-		}
-		return
-	}
-	// a key is new if it isn't in keys (see indexKeys)
-	if tb.k2i != nil {
-		lkey := LString(key)
-		if _, ok := tb.k2i[lkey]; !ok {
-			tb.k2i[lkey] = len(tb.keys)
-			tb.keys = append(tb.keys, lkey)
-		}
-	} else if _, ok := tb.strdict[key]; !ok {
-		tb.keys = append(tb.keys, LString(key))
-	}
-	tb.strdict[key] = value
 }
 
-// indexKeys builds k2i (the index of each key in keys, for Next), if it isn't
-// built yet.
-//
-// midnight: keys (the hash keys in the order they were added, so Next
-// iterates in that order) is kept as keys are added, but k2i is only built
-// when Next needs it, or a key is deleted: until then, every key in keys is
-// in the table, so a key is new if the table doesn't have it. (gopher-lua
-// made a k2i map for every table w/ a hash part.)
-// smallKeys is the most keys a table finds a key's position in by scanning
-// them (w/o allocating k2i, faster than hashing at this size).
-const smallKeys = 8
+// findField returns a string key's index in fields, or -1.
+func (tb *LTable) findField(key string) int {
+	if tb.stridx != nil {
+		if i, ok := tb.stridx[key]; ok {
+			return int(i)
+		}
+		return -1
+	}
+	for i := range tb.fields {
+		if tb.fields[i].key == key {
+			return i
+		}
+	}
+	return -1
+}
 
-// keyIndex returns key's position in keys (0 if it isn't there, like k2i).
+// addField adds a string key that isn't in fields.
+func (tb *LTable) addField(key string, value LValue) {
+	i := len(tb.fields)
+	tb.fields = append(tb.fields, strField{key, value})
+	if tb.stridx != nil {
+		tb.stridx[key] = int32(i)
+	} else if i >= smallKeys {
+		tb.stridx = make(map[string]int32, cap(tb.fields))
+		for i := range tb.fields {
+			tb.stridx[tb.fields[i].key] = int32(i)
+		}
+	}
+	if tb.ordered {
+		tb.addKey(LString(key))
+	}
+}
+
+// orderKeys fills in keys, every key of the hash part in the order they were
+// added, which Next iterates in. Tables with only string keys have that order in
+// fields, so it waits until Next, or another type of key, needs it. Deleted keys
+// keep their place, so a table can be cleared while iterating it.
+func (tb *LTable) orderKeys() {
+	if tb.ordered {
+		return
+	}
+	tb.ordered = true
+	if len(tb.fields) > 0 {
+		tb.keys = make([]LValue, len(tb.fields), cap(tb.fields))
+		for i := range tb.fields {
+			tb.keys[i] = LString(tb.fields[i].key)
+		}
+	}
+}
+
+func (tb *LTable) addKey(key LValue) {
+	if tb.k2i != nil {
+		tb.k2i[key] = len(tb.keys)
+	}
+	tb.keys = append(tb.keys, key)
+}
+
+// keyIndex returns key's position in keys (0 if it isn't there).
 func (tb *LTable) keyIndex(key LValue) int {
+	if tb.dict == nil {
+		// only string keys: keys is in the same order as fields
+		if s, ok := key.(LString); ok {
+			return max(tb.findField(string(s)), 0)
+		}
+		return 0
+	}
 	if tb.k2i == nil && len(tb.keys) <= smallKeys {
 		for i, k := range tb.keys {
 			if k == key {
@@ -260,6 +306,9 @@ func (tb *LTable) keyIndex(key LValue) int {
 	return tb.k2i[key]
 }
 
+// indexKeys builds k2i, the index of each key in keys. It's only needed with
+// keys that aren't strings, once Next needs it or one is deleted: until then
+// every key in keys is in the table, so a key is new if the table doesn't have it.
 func (tb *LTable) indexKeys() {
 	if tb.k2i != nil {
 		return
@@ -278,6 +327,10 @@ func (tb *LTable) RawSetH(key LValue, value LValue) {
 		return
 	}
 	if tb.dict == nil {
+		if value == LNil {
+			return
+		}
+		tb.orderKeys()
 		tb.dict = make(map[LValue]LValue)
 	}
 
@@ -291,8 +344,7 @@ func (tb *LTable) RawSetH(key LValue, value LValue) {
 	}
 	if tb.k2i != nil {
 		if _, ok := tb.k2i[key]; !ok {
-			tb.k2i[key] = len(tb.keys)
-			tb.keys = append(tb.keys, key)
+			tb.addKey(key)
 		}
 	} else if _, ok := tb.dict[key]; !ok {
 		tb.keys = append(tb.keys, key)
@@ -315,13 +367,7 @@ func (tb *LTable) RawGet(key LValue) LValue {
 			return tb.array[index]
 		}
 	case LString:
-		if tb.strdict == nil {
-			return LNil
-		}
-		if ret, ok := tb.strdict[string(v)]; ok {
-			return ret
-		}
-		return LNil
+		return tb.RawGetString(string(v))
 	}
 	if tb.dict == nil {
 		return LNil
@@ -347,13 +393,7 @@ func (tb *LTable) RawGetInt(key int) LValue {
 // RawGet returns an LValue associated with a given key without __index metamethod.
 func (tb *LTable) RawGetH(key LValue) LValue {
 	if s, sok := key.(LString); sok {
-		if tb.strdict == nil {
-			return LNil
-		}
-		if v, vok := tb.strdict[string(s)]; vok {
-			return v
-		}
-		return LNil
+		return tb.RawGetString(string(s))
 	}
 	if tb.dict == nil {
 		return LNil
@@ -366,11 +406,8 @@ func (tb *LTable) RawGetH(key LValue) LValue {
 
 // RawGetString returns an LValue associated with a given key without __index metamethod.
 func (tb *LTable) RawGetString(key string) LValue {
-	if tb.strdict == nil {
-		return LNil
-	}
-	if v, vok := tb.strdict[string(key)]; vok {
-		return v
+	if i := tb.findField(key); i >= 0 {
+		return tb.fields[i].value
 	}
 	return LNil
 }
@@ -384,11 +421,10 @@ func (tb *LTable) ForEach(cb func(LValue, LValue)) {
 			}
 		}
 	}
-	if tb.strdict != nil {
-		for k, v := range tb.strdict {
-			if v != LNil {
-				cb(LString(k), v)
-			}
+	// (by index: cb may change the table)
+	for i := 0; i < len(tb.fields); i++ {
+		if f := tb.fields[i]; f.value != LNil {
+			cb(LString(f.key), f.value)
 		}
 	}
 	if tb.dict != nil {
@@ -419,7 +455,8 @@ func (tb *LTable) Next(key LValue) (LValue, LValue) {
 				}
 			}
 			if tb.array == nil || index == len(tb.array) {
-				if (tb.dict == nil || len(tb.dict) == 0) && (tb.strdict == nil || len(tb.strdict) == 0) {
+				tb.orderKeys()
+				if len(tb.keys) == 0 {
 					return LNil, LNil
 				}
 				key = tb.keys[0]
@@ -430,6 +467,7 @@ func (tb *LTable) Next(key LValue) (LValue, LValue) {
 		}
 	}
 
+	tb.orderKeys()
 	for i := tb.keyIndex(key) + 1; i < len(tb.keys); i++ {
 		key := tb.keys[i]
 		if v := tb.RawGetH(key); v != LNil {

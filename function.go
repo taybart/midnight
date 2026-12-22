@@ -40,6 +40,11 @@ type FunctionProto struct {
 	DbgUpvalues        []string
 
 	stringConstants []string
+
+	// midnight: where each instruction last found its string key in a table's
+	// fields (see fieldAt). Shared by every state running the function, so they're
+	// only read and written atomically; a wrong one just means looking it up.
+	hints []uint32
 }
 
 /* Upvalue {{{ */

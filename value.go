@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 )
 
 type LValueType int
@@ -113,7 +114,7 @@ func (st LString) Format(f fmt.State, c rune) {
 
 func (nm LNumber) String() string {
 	if isInteger(nm) {
-		return fmt.Sprint(int64(nm))
+		return strconv.FormatInt(int64(nm), 10)
 	}
 	return fmt.Sprint(float64(nm))
 }
@@ -145,7 +146,9 @@ type LTable struct {
 
 	array   []LValue
 	dict    map[LValue]LValue
-	strdict map[string]LValue
+	fields  []strField       // midnight: the string keys, in the order they were added
+	stridx  map[string]int32 // midnight: their index in fields, once there are more than smallKeys
+	ordered bool             // midnight: whether keys has been filled in, see orderKeys
 	keys    []LValue
 	k2i     map[LValue]int
 
@@ -162,6 +165,10 @@ type LFunction struct {
 	Proto     *FunctionProto
 	GFunction LGFunction
 	Upvalues  []*Upvalue
+
+	// midnight: for the iterators of pairs and ipairs, the same step without a
+	// call (ok is false if it takes one)
+	iter func(tb *LTable, key LValue, alloc *allocator) (k, v LValue, ok bool)
 }
 type LGFunction func(*LState) int
 

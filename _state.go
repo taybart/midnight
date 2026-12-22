@@ -1023,14 +1023,43 @@ func (ls *LState) pushCallFrame(cf callFrame, fn LValue, meta bool) { // +inline
 	if cf.Fn == nil {
 		ls.RaiseError("attempt to call a %s value%s", fn.Type().String(), ls.callInfo(fn))
 	}
-	if ls.stack.IsFull() {
+	if ls.stackFull() {
 		ls.RaiseError("stack overflow")
 	}
-	ls.stack.Push(cf)
-	newcf := ls.stack.Last()
+	var newcf *callFrame
+	if fs, ok := ls.stack.(*fixedCallFrameStack); ok { // midnight: the default, inlined
+		newcf = &fs.array[fs.sp]
+		*newcf = cf
+		newcf.Idx = fs.sp
+		fs.sp++
+	} else {
+		ls.stack.Push(cf)
+		newcf = ls.stack.Last()
+	}
 	// +inline-call ls.initCallFrame newcf
 	ls.currentFrame = newcf
 } // +inline-end
+
+// midnight: these skip the interface for the default call stack.
+
+func (ls *LState) stackFull() bool {
+	if fs, ok := ls.stack.(*fixedCallFrameStack); ok {
+		return fs.sp == len(fs.array)
+	}
+	return ls.stack.IsFull()
+}
+
+// popFrame pops the current frame, and makes the one under it (nil if there isn't
+// one) the current one.
+func (ls *LState) popFrame() (popped *callFrame) {
+	if fs, ok := ls.stack.(*fixedCallFrameStack); ok {
+		popped, ls.currentFrame = fs.Pop(), fs.Last()
+		return popped
+	}
+	popped = ls.stack.Pop()
+	ls.currentFrame = ls.stack.Last()
+	return popped
+}
 
 func (ls *LState) callR(nargs, nret, rbase int) {
 	base := ls.reg.Top() - nargs - 1
@@ -1348,6 +1377,11 @@ func (ls *LState) Push(value LValue) {
 	ls.reg.Push(value)
 }
 
+// pushNumber is Push for a number, without an allocation for each one.
+func (ls *LState) pushNumber(n LNumber) { // midnight
+	ls.reg.Push(ls.alloc.LNumber2I(n))
+}
+
 func (ls *LState) Pop(n int) {
 	for i := 0; i < n; i++ {
 		if ls.GetTop() == 0 {
@@ -1528,7 +1562,7 @@ func (ls *LState) RaiseError(format string, args ...interface{}) {
 // This function is equivalent to lua_error( http://www.lua.org/manual/5.1/manual.html#lua_error ).
 func (ls *LState) Error(lv LValue, level int) {
 	if str, ok := lv.(LString); ok {
-		ls.raiseError(level, string(str))
+		ls.raiseError(level, "%s", string(str))
 	} else {
 		if !ls.hasErrorFunc {
 			ls.closeAllUpvalues()

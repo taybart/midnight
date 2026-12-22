@@ -1139,11 +1139,19 @@ func (ls *LState) pushCallFrame(cf callFrame, fn LValue, meta bool) { // +inline
 	if cf.Fn == nil {
 		ls.RaiseError("attempt to call a %s value%s", fn.Type().String(), ls.callInfo(fn))
 	}
-	if ls.stack.IsFull() {
+	if ls.stackFull() {
 		ls.RaiseError("stack overflow")
 	}
-	ls.stack.Push(cf)
-	newcf := ls.stack.Last()
+	var newcf *callFrame
+	if fs, ok := ls.stack.(*fixedCallFrameStack); ok { // midnight: the default, inlined
+		newcf = &fs.array[fs.sp]
+		*newcf = cf
+		newcf.Idx = fs.sp
+		fs.sp++
+	} else {
+		ls.stack.Push(cf)
+		newcf = ls.stack.Last()
+	}
 	// this section is inlined by go-inline
 	// source function is 'func (ls *LState) initCallFrame(cf *callFrame) ' in '_state.go'
 	{
@@ -1244,6 +1252,27 @@ func (ls *LState) pushCallFrame(cf callFrame, fn LValue, meta bool) { // +inline
 	}
 	ls.currentFrame = newcf
 } // +inline-end
+
+// midnight: these skip the interface for the default call stack.
+
+func (ls *LState) stackFull() bool {
+	if fs, ok := ls.stack.(*fixedCallFrameStack); ok {
+		return fs.sp == len(fs.array)
+	}
+	return ls.stack.IsFull()
+}
+
+// popFrame pops the current frame, and makes the one under it (nil if there isn't
+// one) the current one.
+func (ls *LState) popFrame() (popped *callFrame) {
+	if fs, ok := ls.stack.(*fixedCallFrameStack); ok {
+		popped, ls.currentFrame = fs.Pop(), fs.Last()
+		return popped
+	}
+	popped = ls.stack.Pop()
+	ls.currentFrame = ls.stack.Last()
+	return popped
+}
 
 func (ls *LState) callR(nargs, nret, rbase int) {
 	base := ls.reg.Top() - nargs - 1
@@ -1559,6 +1588,11 @@ func (ls *LState) Get(idx int) LValue {
 
 func (ls *LState) Push(value LValue) {
 	ls.reg.Push(value)
+}
+
+// pushNumber is Push for a number, without an allocation for each one.
+func (ls *LState) pushNumber(n LNumber) { // midnight
+	ls.reg.Push(ls.alloc.LNumber2I(n))
 }
 
 func (ls *LState) Pop(n int) {
