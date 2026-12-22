@@ -53,7 +53,7 @@ local function new_page()
     -- { root = fn, rpc = url, headers = {}, morph = { inline | src } | false,
     --   attrs = 'data' (sessions: actions as `data-mn-<event>` attributes) }
     mounted = nil,
-    -- component instances, by id (see below): id -> { hooks = {} }
+    -- instances of components w/ state, by id (see below): id -> { hooks = {} }
     instances = {},
     -- `rendered` of the last (outermost) render, and the root's shell
     last_render = nil,
@@ -103,12 +103,14 @@ end
 -- and which component it is), which is what its state is kept by (see
 -- `state`). Instances that aren't rendered again are dropped after each
 -- render.
-local seen = {} -- ids rendered in the current render
 local libs, lib_seen = {}, {} -- element libraries used in the current render (see `elements`)
-local current -- { instance, hook } of the component being rendered
+local current -- the frame of the component being called (see `state`)
+-- Whether the render is of a mounted page, which keeps track of what each
+-- component rendered (others are only html).
+local tracked = false
 
 -- What each component rendered in the current render (for `dispatch` to send
--- only what changed): id -> {
+-- only what changed): id -> true if the page isn't tracked, or {
 --   own,    -- its buffer (see flatten), for its html
 --   shell,  -- its html w/ child components replaced by `<!--id-->`, so it
 --           -- only changes if the component's own markup does
@@ -122,8 +124,9 @@ local rendered = {}
 local marked = {}
 -- `rendered` of the last (outermost) render, and the root's shell
 
--- The component being rendered (or the root): { id, children, next_action },
--- where children are the indices of child components' html in its buffer.
+-- The component being rendered (or the root): { id, next_action, children },
+-- where children (if it has any) are the indices of child components' html in
+-- its buffer. Components also have what `state` needs: { hook, instances }.
 local frame
 
 local component_ids = setmetatable({}, { __mode = 'k' })
@@ -149,26 +152,76 @@ end
 
 local render_to
 
+-- function_attr is the attribute for a function (`key={value}`), or nil if it
+-- isn't an action: functions are event handlers, which only mean something in
+-- the browser (see `mount`).
+local function function_attr(key, value)
+  local event = P.mounted and event_name(key)
+  if not event then
+    return nil
+  end
+  frame.next_action = frame.next_action + 1
+  local id = frame.id .. '#' .. frame.next_action
+  P.actions[id] = value
+  if P.mounted.attrs == 'data' then
+    -- for hosts w/ their own client (ex. one that sanitizes the html,
+    -- which drops `on*` attributes): the event's action id, nothing to run
+    return ' data-mn-' .. event:gsub('[^%w-]', '') .. '="' .. escape(id) .. '"'
+  end
+  return ' on' .. event .. '="midnight.rpc(' .. js_string(id) .. ', event)"'
+end
+
+-- Go versions of these, for plain elements: ones without anything special
+-- about their tag, props, or children. They call render_to for the rest (ex.
+-- components), so only lua knows about ids, state, and actions.
+-- plain_element(buf, node, path, mark) renders a node, w/ the attribute `mark` if
+-- it's not nil, and returns mark's index in buf (or true), or false if it
+-- didn't render it.
+local render_children, plain_element
+if native.renderer then
+  render_children, plain_element = native.renderer(Node, Raw, Json, function(...)
+    return render_to(...)
+  end, function_attr)
+else
+  function render_children(buf, children, raw_text, path)
+    for i = 1, #children do
+      local child = children[i]
+      if type(child) == 'string' then
+        buf[#buf + 1] = raw_text and child or escape(child)
+      elseif child ~= false and child ~= true then
+        render_to(buf, child, raw_text, slot(path, i, child))
+      end
+    end
+  end
+end
+
 -- `owners` are the ids of the components whose root is this element (in
 -- `data-midnight` on mounted pages).
 local function render_element(buf, node, path, owners)
   local tag, props = node[1], node[2]
+  local mark = owners and ' data-midnight="' .. escape(table.concat(owners, ' ')) .. '"' or nil
+  if mark then
+    for i = 1, #owners do
+      rendered[owners[i]].tag = tag
+    end
+  end
+  local done = plain_element and plain_element(buf, node, path, mark)
+  if done then
+    -- (owners are passed to the first element of a component, so there's
+    -- one per buffer, see flatten)
+    if mark then marked[buf] = done end
+    return
+  end
+
   local vars = props['define:vars']
   if vars ~= nil and tag ~= 'script' then
     error('markup: define:vars only works on a <script> (it\'s on a <' .. tag .. '>)', 0)
   end
   local prelude = vars ~= nil and vars ~= false and define_vars(vars)
   buf[#buf + 1] = '<' .. tag
-  if owners and P.mounted then
-    buf[#buf + 1] = ' data-midnight="' .. escape(table.concat(owners, ' ')) .. '"'
-    -- (owners are passed to the first element of a component, so there's
-    -- one per buffer, see flatten)
+  if mark then
+    buf[#buf + 1] = mark
     marked[buf] = #buf
-    for _, owner in ipairs(owners) do
-      if rendered[owner] then
-        rendered[owner].tag = tag
-      end
-    end
   end
 
   -- Sorted, so output is deterministic.
@@ -176,21 +229,10 @@ local function render_element(buf, node, path, owners)
   for k = 1, #keys do
     local key = keys[k]
     local value = props[key]
-    local event = type(value) == 'function' and P.mounted and event_name(key)
-    if event then
-      frame.next_action = frame.next_action + 1
-      local id = frame.id .. '#' .. frame.next_action
-      P.actions[id] = value
-      if P.mounted.attrs == 'data' then
-        -- for hosts w/ their own client (ex. one that sanitizes the html,
-        -- which drops `on*` attributes): the event's action id, nothing to run
-        buf[#buf + 1] = ' data-mn-' .. event:gsub('[^%w-]', '') .. '="' .. escape(id) .. '"'
-      else
-        buf[#buf + 1] = ' on' .. event .. '="midnight.rpc(' .. js_string(id) .. ', event)"'
-      end
-    elseif key == 'children' or key == 'key' or (prelude and key == 'define:vars') or value == nil or value == false or type(value) == 'function' then
-      -- skipped (functions are event handlers, which only mean something in
-      -- the browser, see `mount`)
+    if key == 'children' or key == 'key' or (prelude and key == 'define:vars') or value == nil or value == false then
+      -- skipped
+    elseif type(value) == 'function' then
+      buf[#buf + 1] = function_attr(key, value)
     elseif value == true then
       buf[#buf + 1] = ' ' .. key
     else
@@ -237,14 +279,7 @@ local function render_element(buf, node, path, owners)
     buf[#buf + 1] = '</script>'
     return
   end
-  for i = 1, #children do
-    local child = children[i]
-    if type(child) == 'string' then
-      buf[#buf + 1] = raw_text and child or escape(child)
-    elseif child ~= false and child ~= true then
-      render_to(buf, child, raw_text, slot(path, i, child))
-    end
-  end
+  render_children(buf, children, raw_text, path)
   buf[#buf + 1] = '</' .. tag .. '>'
 end
 
@@ -295,38 +330,43 @@ local function html_of(entry)
   return join(entry.own)
 end
 
+local NO_CHILDREN = {}
+
 local function render_component(buf, node, raw_text, path, owners)
   local id = path .. ':' .. component_id(node[1])
-  seen[id] = true
-  local instance = P.instances[id]
-  if not instance then
-    instance = { hooks = {} }
-    P.instances[id] = instance
-  end
-  local entry = { parent = frame.id }
-  rendered[id] = entry
+  local entry = tracked and { parent = frame.id }
+  rendered[id] = entry or true
 
+  -- (if the component fails, `render` restores these)
   local parent, parent_frame = current, frame
-  current = { instance = instance, hook = 0 }
-  frame = { id = id, children = {}, next_action = 0 }
-  local ok, result = pcall(node[1], node[2])
+  frame = { id = id, next_action = 0, hook = 0, instances = P.instances }
+  current = frame
+  local result = node[1](node[2])
   current = parent
-  if not ok then
-    error(result, 0)
+
+  if not entry then
+    render_to(buf, result, raw_text, id)
+    frame = parent_frame
+    return
   end
 
   local ids = { id }
-  for i, owner in ipairs(owners or {}) do
-    ids[i + 1] = owner
+  if owners then
+    for i = 1, #owners do
+      ids[i + 1] = owners[i]
+    end
   end
   local own = {}
   render_to(own, result, raw_text, id, ids)
 
   entry.own = own
-  entry.shell = shell(own, frame.children)
+  entry.shell = shell(own, frame.children or NO_CHILDREN)
   frame = parent_frame
 
   buf[#buf + 1] = own
+  if not frame.children then
+    frame.children = {}
+  end
   frame.children[#buf] = id
 end
 
@@ -350,14 +390,7 @@ function render_to(buf, node, raw_text, path, owners)
     elseif mt ~= nil and mt.__tostring then
       render_to(buf, tostring(node), raw_text, path)
     else -- list of children (ex. a fragment, or the result of `map`)
-      for i = 1, #node do
-        local child = node[i]
-        if type(child) == 'string' then
-          buf[#buf + 1] = raw_text and child or escape(child)
-        elseif child ~= false and child ~= true then
-          render_to(buf, child, raw_text, slot(path, i, child))
-        end
-      end
+      render_children(buf, node, raw_text, path)
     end
   elseif t == 'function' then -- lazy child
     render_to(buf, node(), raw_text, path, owners)
@@ -377,22 +410,23 @@ function M.render(node)
     return with_page(new_page(), false, M.render, node)
   end
   local root = 'r'
-  local parent, parent_frame = current, frame
+  local parent, parent_frame, parent_tracked = current, frame, tracked
+  tracked = P.mounted ~= nil
   if outermost then
-    P.actions, seen, rendered, marked, nested_renders = {}, {}, {}, {}, 0
+    P.actions, rendered, marked, nested_renders = {}, {}, {}, 0
     libs, lib_seen = {}, {}
   else
     nested_renders = nested_renders + 1
     root = 'n' .. nested_renders
   end
-  frame = { id = root, children = {}, next_action = 0 }
+  frame = { id = root, next_action = 0 }
 
   render_depth = render_depth + 1
   local buf = {}
   local ok, err = pcall(render_to, buf, node, false, root)
   render_depth = render_depth - 1
-  local root_frame = frame
-  current, frame = parent, parent_frame
+  local root_frame, was_tracked = frame, tracked
+  current, frame, tracked = parent, parent_frame, parent_tracked
   if not ok then
     error(err, 0)
   end
@@ -402,11 +436,12 @@ function M.render(node)
   local html = join(buf, outermost and next(P.actions) == nil and marked or nil)
   if outermost then
     for id in pairs(P.instances) do
-      if not seen[id] then
+      if not rendered[id] then
         P.instances[id] = nil
       end
     end
-    P.last_render = { instances = rendered, shell = shell(buf, root_frame.children) }
+    P.last_render = was_tracked and
+      { instances = rendered, shell = shell(buf, root_frame.children or NO_CHILDREN) } or nil
   end
   return html
 end
@@ -426,7 +461,12 @@ function M.state(init)
     error('markup: state must be called while rendering a component', 2)
   end
   current.hook = current.hook + 1
-  local hooks = current.instance.hooks
+  local instance = current.instances[current.id]
+  if not instance then
+    instance = { hooks = {} }
+    current.instances[current.id] = instance
+  end
+  local hooks = instance.hooks
   local value = hooks[current.hook]
   if value == nil then
     if type(init) == 'function' then

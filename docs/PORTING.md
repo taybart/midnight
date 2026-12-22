@@ -18,8 +18,8 @@ Compared to upstream gopher-lua:
 
 | | Files | Change |
 | --- | --- | --- |
-| **Unchanged** | `vm.go`, `_vm.go`, `opcode.go`, `function.go`, `alloc.go`, the standard libraries (except `table.sort`) | none |
-| | `compile.go`, `parse/parser.go(.y)`, `parse/lexer.go` | import path only |
+| **Unchanged** | `opcode.go`, `alloc.go`, the standard libraries (except the ones below) | none |
+| | `parse/parser.go(.y)`, `parse/lexer.go` | import path only |
 | | `ast/expr.go` | import path, and markers for lint (`FunctionExpr.FatArrow`, `FuncCallExpr.Element`), which the compiler ignores |
 | **Hooks** (marked `midnight`) | `auxlib.go` | `LoadFile` loads `*.mn` w/ the Midnight parser, and caches compiled files (see `midnight_cache.go`) |
 | | `config.go` | `./?.mn` added to the default `package.path` |
@@ -27,11 +27,13 @@ Compared to upstream gopher-lua:
 | | `linit.go` | open the `bit32` library, and preload the markup runtime |
 | | `state.go`, `_state.go` | `Options.Midnight` (parser options, ex. the markup factory, for Midnight source loaded by the state), and read-only table checks in `setField` / `setFieldString` / `SetMetatable` |
 | | `value.go`, `table.go`, `tablelib.go` | read-only tables (`LTable.readOnly`, checked by the `RawSet*` / `Append` / `Insert` / `Remove` methods and `table.sort`), see `midnight_readonly.go` |
+| **Performance** (marked `midnight`) | `vm.go`, `_vm.go`, `state.go`, `_state.go`, `table.go`, `value.go`, `function.go`, `compile.go`, `baselib.go`, `mathlib.go`, `stringlib.go`, `tablelib.go`, and `midnight_fields.go` (new) | common instructions run in the main loop, faster string keys and `pairs` / `ipairs`, and fewer allocations |
 | **New** | `parse/midnight_lexer.go`, `parse/midnight_parser.go` | the Midnight front end (Midnight -> AST) |
 | | `midnight.go` | `LoadMidnight`, `LoadMidnightString`, `DoMidnightString` |
 | | `midnight_readonly.go` | `LTable.Freeze` / `FreezeAll`: read-only tables, which states in different goroutines can share (ex. a host's cached data) |
 | | `parse/midnight_options.go` | parser options (the markup factory) |
 | | `parse/midnight_markup.go`, `midnight_markup.go`, `lib/markup.lua`, `lib/markup/*.lua` | markup elements and their runtime (see [MARKUP.md](MARKUP.md)) |
+| | `midnight_markup_render.go` | Go version of the part of `lib/markup.lua` that renders plain elements |
 | | `midnight_cache.go` | compiled file cache (shared bytecode, keyed by path, mtime, size, and options) |
 | | `bit32lib.go` | Lua 5.2's `bit32` (gopher-lua is Lua 5.1, which has no bit operators) |
 | | `luagen/` | AST -> Lua source (optional, see [strategy B](#b-source-to-source)) |
@@ -43,7 +45,7 @@ Compared to upstream gopher-lua:
 To check this still holds:
 
 ```sh
-git diff --stat <upstream gopher-lua commit> -- vm.go _vm.go opcode.go compile.go
+git diff --stat <upstream gopher-lua commit> -- opcode.go alloc.go
 ```
 
 ## Choosing an integration strategy

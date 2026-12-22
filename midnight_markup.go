@@ -88,7 +88,7 @@ func (lib *embeddedLib) preload(L *LState) {
 			L.RaiseError("%s", err.Error())
 		}
 		L.Push(L.NewFunctionFromProto(proto))
-		if lib.native != nil {
+		if lib.native != nil && !markupLuaOnly {
 			L.Push(lib.native(L))
 			L.Call(1, 1)
 		} else {
@@ -98,12 +98,16 @@ func (lib *embeddedLib) preload(L *LState) {
 	})
 }
 
+// markupLuaOnly turns the Go helpers off, to test the lua versions.
+var markupLuaOnly bool
+
 // markupNative is the Go helpers of the markup runtime (`...` in
 // lib/markup.lua, which has lua versions of each).
 func markupNative(L *LState) LValue {
 	native := L.NewTable()
 	native.RawSetString("join", L.NewFunction(markupJoin))
 	native.RawSetString("shell", L.NewFunction(markupShell))
+	native.RawSetString("renderer", L.NewFunction(markupRendererNew))
 	return native
 }
 

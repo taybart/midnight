@@ -348,7 +348,10 @@ midnight/markup.lua    -- lib/markup.lua
 midnight/markup/*.lua  -- lib/markup/*.lua (idiomorph.lua is optional: w/o it, pages load idiomorph from a cdn)
 ```
 
-midnight preloads all of them (and compiles them once per process).
+midnight preloads all of them (and compiles them once per process), and renders
+plain elements in Go (`midnight_markup_render.go`), which is faster. The lua
+version has to render the same html: a change to how elements render goes in
+both, and the tests run (and compare) both.
 
 ## Tooling
 
