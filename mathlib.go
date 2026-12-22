@@ -183,23 +183,30 @@ func mathRad(L *LState) int {
 	return 1
 }
 
+// midnight: each state has its own generator once it's seeded (Go's global
+// rand.Seed does nothing since Go 1.24). Until then, it's Go's global one, which
+// is seeded randomly.
 func mathRandom(L *LState) int {
+	float, intn := rand.Float64, rand.Intn
+	if r := L.G.random; r != nil {
+		float, intn = r.Float64, r.Intn
+	}
 	switch L.GetTop() {
 	case 0:
-		L.pushNumber(LNumber(rand.Float64()))
+		L.pushNumber(LNumber(float()))
 	case 1:
 		n := L.CheckInt(1)
-		L.pushNumber(LNumber(rand.Intn(n) + 1))
+		L.pushNumber(LNumber(intn(n) + 1))
 	default:
 		min := L.CheckInt(1)
 		max := L.CheckInt(2) + 1
-		L.pushNumber(LNumber(rand.Intn(max-min) + min))
+		L.pushNumber(LNumber(intn(max-min) + min))
 	}
 	return 1
 }
 
 func mathRandomseed(L *LState) int {
-	rand.Seed(L.CheckInt64(1))
+	L.G.random = rand.New(rand.NewSource(L.CheckInt64(1)))
 	return 0
 }
 

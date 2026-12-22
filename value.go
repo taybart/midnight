@@ -3,6 +3,7 @@ package lua
 import (
 	"context"
 	"fmt"
+	"math/rand"
 	"os"
 	"strconv"
 )
@@ -184,6 +185,8 @@ type Global struct {
 	builtinMts map[int]LValue
 	tempFiles  []*os.File
 	gccount    int32
+	// midnight: math.random's generator, once math.randomseed is called
+	random *rand.Rand
 }
 
 type LState struct {
