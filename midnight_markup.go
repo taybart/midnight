@@ -1,8 +1,8 @@
 package lua
 
 // midnight: runtime library for markup elements (see parse/midnight_markup.go),
-// preloaded as `midnight.markup` (and its vendored morph library as
-// `midnight.markup.idiomorph`).
+// preloaded as `midnight.markup`, the modules it's made of (lib/markup/*.lua),
+// and its vendored morph library as `midnight.markup.idiomorph`.
 
 import (
 	_ "embed"
@@ -23,18 +23,28 @@ const MarkupLibOldName = "midnight.jsx"
 // a string), which midnight.markup inlines in interactive pages.
 const MarkupMorphLibName = "midnight.markup.idiomorph"
 
-//go:embed lib/markup.lua
-var MarkupLibSource string
-
-//go:embed lib/idiomorph.lua
-var MarkupMorphLibSource string
+// The markup runtime: its main module, and the ones that requires.
+var (
+	//go:embed lib/markup.lua
+	markupLibSource string
+	//go:embed lib/markup/node.lua
+	markupNodeSource string
+	//go:embed lib/markup/json.lua
+	markupJSONSource string
+	//go:embed lib/markup/css.lua
+	markupCSSSource string
+	//go:embed lib/markup/client.lua
+	markupClientSource string
+	//go:embed lib/markup/idiomorph.lua
+	markupMorphLibSource string
+)
 
 // MarkupMorphJS returns the vendored idiomorph script (what
 // `require('midnight.markup.idiomorph')` returns), which defines
 // window.Idiomorph. For tools that morph pages outside the markup client (ex.
 // a dev server's reloads).
 var MarkupMorphJS = sync.OnceValue(func() string {
-	_, js, _ := strings.Cut(MarkupMorphLibSource, "return [=[")
+	_, js, _ := strings.Cut(markupMorphLibSource, "return [=[")
 	js, _, _ = strings.Cut(js, "]=]")
 	return js
 })
@@ -158,8 +168,12 @@ func joinInto(b *strings.Builder, buf, skip *LTable) {
 }
 
 var markupLibs = []*embeddedLib{
-	{name: MarkupLibName, source: MarkupLibSource, native: markupNative},
-	{name: MarkupMorphLibName, source: MarkupMorphLibSource},
+	{name: MarkupLibName, source: markupLibSource, native: markupNative},
+	{name: MarkupLibName + ".node", source: markupNodeSource},
+	{name: MarkupLibName + ".json", source: markupJSONSource},
+	{name: MarkupLibName + ".css", source: markupCSSSource},
+	{name: MarkupLibName + ".client", source: markupClientSource},
+	{name: MarkupMorphLibName, source: markupMorphLibSource},
 }
 
 // OpenMarkup registers the markup runtime in package.preload, so it's loaded (once

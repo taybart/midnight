@@ -31,7 +31,7 @@ Compared to upstream gopher-lua:
 | | `midnight.go` | `LoadMidnight`, `LoadMidnightString`, `DoMidnightString` |
 | | `midnight_readonly.go` | `LTable.Freeze` / `FreezeAll`: read-only tables, which states in different goroutines can share (ex. a host's cached data) |
 | | `parse/midnight_options.go` | parser options (the markup factory) |
-| | `parse/midnight_markup.go`, `midnight_markup.go`, `lib/markup.lua`, `lib/idiomorph.lua` | markup elements and their runtime (see [MARKUP.md](MARKUP.md)) |
+| | `parse/midnight_markup.go`, `midnight_markup.go`, `lib/markup.lua`, `lib/markup/*.lua` | markup elements and their runtime (see [MARKUP.md](MARKUP.md)) |
 | | `midnight_cache.go` | compiled file cache (shared bytecode, keyed by path, mtime, size, and options) |
 | | `bit32lib.go` | Lua 5.2's `bit32` (gopher-lua is Lua 5.1, which has no bit operators) |
 | | `luagen/` | AST -> Lua source (optional, see [strategy B](#b-source-to-source)) |

@@ -344,11 +344,11 @@ LuaJIT), so `midnight compile` output runs anywhere w/ the runtime on
 `package.path`:
 
 ```
-midnight/markup.lua            -- lib/markup.lua
-midnight/markup/idiomorph.lua  -- lib/idiomorph.lua (optional: w/o it, pages load idiomorph from a cdn)
+midnight/markup.lua    -- lib/markup.lua
+midnight/markup/*.lua  -- lib/markup/*.lua (idiomorph.lua is optional: w/o it, pages load idiomorph from a cdn)
 ```
 
-midnight preloads both (and compiles them once per process).
+midnight preloads all of them (and compiles them once per process).
 
 ## Tooling
 

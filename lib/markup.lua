@@ -10,17 +10,29 @@
 --
 -- Plain Lua (5.1+), so it also works w/ the output of `midnight compile`.
 
-local M = {}
+local node = require('midnight.markup.node')
+local json = require('midnight.markup.json')
+local css = require('midnight.markup.css')
+local client = require('midnight.markup.client')
+
+local Node, Raw, Json = node.Node, node.Raw, json.Json
+local escape, sorted_keys, js_string = node.escape, node.sorted_keys, node.js_string
+local style_value, class_value = node.style_value, node.class_value
+local define_vars, is_json_script = json.define_vars, json.is_json_script
+local sheets = css.sheets
+
+-- The public functions of the modules this is made of (the rest are below).
+local M = {
+  h = node.h, raw = node.raw, is_element = node.is_element, map = node.map,
+  escape = node.escape, cx = node.cx, Meta = node.Meta,
+  json = json.json, json_text = json.json_text, array = json.array,
+  object = json.object, Data = json.Data,
+  css = css.css, styles = css.styles,
+}
 
 -- Go helpers midnight passes when it loads this module (w/ plain `require`,
 -- `...` is the module name, and lua versions are used instead).
 local native = type((...)) == 'table' and (...) or {}
-
--- metatable of elements: { tag, props, children } (an element), or
--- { component, props } (a component, w/ its children in props.children).
--- Arrays, not { tag = ..., ... }: a table w/ string keys costs a lot more.
-local Node = {}
-local Raw = {} -- metatable of trusted HTML
 
 local VOID = {
   area = true, base = true, br = true, col = true, embed = true, hr = true,
@@ -30,372 +42,6 @@ local VOID = {
 
 -- Elements whose text content is not HTML (so it isn't escaped).
 local RAW_TEXT = { script = true, style = true }
-
-local ESCAPES = {
-  ['&'] = '&amp;', ['<'] = '&lt;', ['>'] = '&gt;', ['"'] = '&quot;', ["'"] = '&#39;',
-}
-
-local find, gsub = string.find, string.gsub
-
-local function escape(s)
-  if type(s) ~= 'string' then s = tostring(s) end
-  -- most text has nothing to escape: find is cheaper than gsub's copy
-  if not find(s, '[&<>"\']') then return s end
-  return (gsub(s, '[&<>"\']', ESCAPES))
-end
-
-local function is_callable(v)
-  if type(v) == 'function' then return true end
-  local mt = getmetatable(v)
-  return type(mt) == 'table' and mt.__call ~= nil
-end
-
--- h(tag, props, ...children)
---   tag: string (element), function (component), or nil (fragment)
---
--- Components aren't called here, but when they're rendered (top down, see
--- render_component), w/ their props (`props.children` holds the children).
--- `nil`, `false`, and `true` children render nothing, so `{cond && <b/>}`
--- works as expected. They're kept (nil as false) as placeholders, so a
--- condition doesn't change the position (and so the state) of the children
--- after it.
-function M.h(tag, props, ...)
-  local children = { ... }
-  for i = 1, select('#', ...) do
-    if children[i] == nil then
-      children[i] = false
-    end
-  end
-
-  if tag == nil then
-    -- fragments are h(nil, nil, ...): props mean a component that's nil
-    if props ~= nil then
-      error('markup: component is nil (not defined, or not imported?)', 2)
-    end
-    return children
-  elseif type(tag) == 'string' then
-    return setmetatable({ tag, props or {}, children }, Node)
-  elseif is_callable(tag) then
-    props = props or {}
-    props.children = children
-    return setmetatable({ tag, props }, Node)
-  end
-
-  error('markup: invalid element type (' .. type(tag) .. ')', 2)
-end
-
--- raw(html) marks a string as trusted HTML, which is rendered as is.
-function M.raw(html)
-  return setmetatable({ tostring(html) }, Raw)
-end
-
--- is_element(v) returns whether `v` was built by `h` (an element or a
--- component).
-function M.is_element(v)
-  return getmetatable(v) == Node
-end
-
--- map(list, fn) returns a list of `fn(value, index)` (for rendering lists:
--- `{map(items, item -> <li>{item}</li>)}`).
-function M.map(list, fn)
-  local out = {}
-  for i, value in ipairs(list) do
-    out[#out + 1] = fn(value, i)
-  end
-  return out
-end
-
-local NO_KEYS = {}
-
--- (callers only read the keys, so tables w/o any share NO_KEYS)
-local function sorted_keys(t)
-  if next(t) == nil then return NO_KEYS end
-  local keys, n = {}, 0
-  for key in pairs(t) do
-    if type(key) == 'string' then n = n + 1; keys[n] = key end
-  end
-  if n > 1 then table.sort(keys) end
-  return keys
-end
-
--- JSON data (for the page's own js) ----------------------------------------
---
--- A `<script type="application/json">`'s children are encoded as JSON when
--- it's rendered, so a page can hand data to its js:
---
---   <script type="application/json" id="repos">{repos}</script>
---   <Data id="repos" value={repos}/>                 -- the same
---   JSON.parse(document.getElementById('repos').textContent)
---
--- The JSON never has a `<`, `>`, or `&` (they're \u escaped), so nothing in
--- the data can close the <script>. json(v) / json_text(s) values are already
--- encoded, and pass through as is.
-
-local Json = {} -- metatable of encoded JSON (safe in a <script>)
-
--- array(t) / object(t) mark how a table is encoded when that can't be told
--- from its keys: an empty table could be either, and is an error unmarked.
-local shapes = setmetatable({}, { __mode = 'k' })
-function M.array(t) t = t or {}; shapes[t] = 'array'; return t end
-function M.object(t) t = t or {}; shapes[t] = 'object'; return t end
-
-local JSON_ESCAPES = {
-  ['"'] = '\\"', ['\\'] = '\\\\', ['\b'] = '\\b', ['\f'] = '\\f',
-  ['\n'] = '\\n', ['\r'] = '\\r', ['\t'] = '\\t',
-  ['<'] = '\\u003c', ['>'] = '\\u003e', ['&'] = '\\u0026',
-}
-local function json_escape(c)
-  return JSON_ESCAPES[c] or string.format('\\u%04x', c:byte())
-end
-
-local function json_string(s)
-  if find(s, '[%c"\\<>&\226]') then
-    s = gsub(s, '[%c"\\<>&]', json_escape)
-    -- valid JSON, but line terminators in js before ES2019
-    s = gsub(gsub(s, '\226\128\168', '\\u2028'), '\226\128\169', '\\u2029')
-  end
-  return '"' .. s .. '"'
-end
-
-local encode_json
-
-local function json_table(t, out, path, seen)
-  local mt = getmetatable(t)
-  if mt == Json then
-    out[#out + 1] = t[1]
-    return
-  elseif mt == Node or mt == Raw then
-    error('markup: json: can\'t encode an element' .. path, 0)
-  end
-  if seen[t] then
-    error('markup: json: cycle' .. path, 0)
-  end
-  seen[t] = true
-
-  local n, count, strings = #t, 0, true
-  for k in pairs(t) do
-    count = count + 1
-    if type(k) ~= 'string' then strings = false end
-  end
-  local shape = shapes[t]
-  if not shape then
-    if count == 0 then
-      error('markup: json: empty table' .. path .. ' could be [] or {}: use array(t) or object(t)', 0)
-    elseif count == n then
-      shape = 'array'
-    elseif strings then
-      shape = 'object'
-    else
-      error('markup: json: table' .. path .. ' has keys that aren\'t 1..n or all strings', 0)
-    end
-  end
-
-  if shape == 'array' then
-    if count ~= n then
-      error('markup: json: array' .. path .. ' isn\'t a sequence', 0)
-    end
-    out[#out + 1] = '['
-    for i = 1, n do
-      if i > 1 then out[#out + 1] = ',' end
-      encode_json(t[i], out, path .. '[' .. i .. ']', seen)
-    end
-    out[#out + 1] = ']'
-  else
-    if not strings then
-      error('markup: json: object' .. path .. ' has non-string keys', 0)
-    end
-    local keys = {}
-    for k in pairs(t) do keys[#keys + 1] = k end
-    table.sort(keys) -- deterministic output
-    out[#out + 1] = '{'
-    for i, k in ipairs(keys) do
-      if i > 1 then out[#out + 1] = ',' end
-      out[#out + 1] = json_string(k)
-      out[#out + 1] = ':'
-      encode_json(t[k], out, path .. '.' .. k, seen)
-    end
-    out[#out + 1] = '}'
-  end
-  seen[t] = nil
-end
-
-function encode_json(v, out, path, seen)
-  local t = type(v)
-  if v == nil then
-    out[#out + 1] = 'null'
-  elseif t == 'boolean' then
-    out[#out + 1] = v and 'true' or 'false'
-  elseif t == 'number' then
-    if v ~= v or v == math.huge or v == -math.huge then
-      error('markup: json: ' .. tostring(v) .. path .. ' isn\'t a JSON number', 0)
-    end
-    if v == math.floor(v) and v > -2^53 and v < 2^53 then
-      out[#out + 1] = string.format('%d', v)
-    else
-      local short = string.format('%.14g', v)
-      out[#out + 1] = tonumber(short) == v and short or string.format('%.17g', v)
-    end
-  elseif t == 'string' then
-    out[#out + 1] = json_string(v)
-  elseif t == 'table' then
-    json_table(v, out, path, seen)
-  else
-    error('markup: json: can\'t encode a ' .. t .. path, 0)
-  end
-end
-
--- json(v) encodes a value as JSON (see above), for a JSON <script>.
-function M.json(v)
-  if getmetatable(v) == Json then return v end
-  local out = {}
-  encode_json(v, out, '', {})
-  return setmetatable({ table.concat(out) }, Json)
-end
-
--- json_text(s) is JSON encoded by the host (ex. Go's encoding/json), trusted to
--- be valid and to have no `<` (like raw, it's rendered as is).
-function M.json_text(s)
-  return setmetatable({ tostring(s) }, Json)
-end
-
--- <Data id="x" value={v}/> is <script type="application/json" id="x">{v}</script>.
-function M.Data(props)
-  return M.h('script', { type = 'application/json', id = props.id }, M.json(props.value))
-end
-
--- <Meta title="..." description="..." url="..." image="..."/> is the <head>
--- boilerplate: charset, viewport, <title>, description, canonical link, and
--- the Open Graph / twitter card tags. Props left out are left out (charset and
--- viewport are always there, `viewport={false}` drops it). Children go after.
---
---   title, description, url (canonical + og:url), image, image_alt,
---   site_name, type ('website'), twitter ('@handle'), theme_color, icon,
---   viewport ('width=device-width, initial-scale=1')
-function M.Meta(props)
-  local h = M.h
-  local function meta(key, name, content)
-    if content == nil or content == false then return false end
-    return h('meta', { [key] = name, content = content })
-  end
-  local viewport = props.viewport
-  if viewport == nil then viewport = 'width=device-width, initial-scale=1' end
-  return {
-    h('meta', { charset = 'utf-8' }),
-    meta('name', 'viewport', viewport),
-    props.title and h('title', nil, props.title) or false,
-    meta('name', 'description', props.description),
-    props.url and h('link', { rel = 'canonical', href = props.url }) or false,
-    props.icon and h('link', { rel = 'icon', href = props.icon }) or false,
-    meta('name', 'theme-color', props.theme_color),
-    meta('property', 'og:type', props.type or 'website'),
-    meta('property', 'og:site_name', props.site_name),
-    meta('property', 'og:title', props.title),
-    meta('property', 'og:description', props.description),
-    meta('property', 'og:url', props.url),
-    meta('property', 'og:image', props.image),
-    meta('property', 'og:image:alt', props.image and props.image_alt),
-    meta('name', 'twitter:card', props.image and 'summary_large_image' or 'summary'),
-    meta('name', 'twitter:site', props.twitter),
-    props.children or false,
-  }
-end
-
--- <script define:vars={{ name = value }}> declares each name in the script, as if
--- it started w/ `const name = <value>;`:
---
---   <script define:vars={{ repos = props.repos }}>
---     const hits = repos.filter(r => r.name.includes(q))
---   </script>
---
--- Values are encoded like json(v) and parsed in the browser
--- (JSON.parse('...'), which is faster than a js literal for big data, and
--- has no `__proto__` surprises). The JSON has no `<`, and is in a js string,
--- so nothing in the data can close the <script>.
-local JS_RESERVED = {}
-for word in ([[break case catch class const continue debugger default delete do
-  else enum export extends false finally for function if import in instanceof
-  new null return super switch this throw true try typeof var void while with
-  yield let static implements interface package private protected public
-  await arguments eval undefined NaN Infinity]]):gmatch('%S+') do
-  JS_RESERVED[word] = true
-end
-
-local function define_vars(data)
-  if type(data) ~= 'table' or getmetatable(data) ~= nil then
-    error('markup: <script define:vars={...}> takes a table of names to values', 0)
-  end
-  local names = {}
-  for name in pairs(data) do
-    if type(name) ~= 'string' or not find(name, '^[%a_$][%w_$]*$') or JS_RESERVED[name] then
-      error('markup: <script define:vars={...}>: ' .. tostring(name) .. ' isn\'t a js variable name', 0)
-    end
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  local out = {}
-  for _, name in ipairs(names) do
-    local ok, encoded = pcall(M.json, data[name])
-    if not ok then
-      error((gsub(encoded, '^markup: json: ', 'markup: <script define:vars={...}>: ' .. name .. ': ')), 0)
-    end
-    -- in a '...' js string, JSON only needs \ and ' escaped (it has no
-    -- line terminators or `<`)
-    local js = gsub(gsub(encoded[1], '\\', '\\\\'), "'", "\\'")
-    out[#out + 1] = 'const ' .. name .. " = JSON.parse('" .. js .. "');\n"
-  end
-  return table.concat(out)
-end
-
--- (an import map's JSON too: `{{ imports = { ... } }}` is encoded, and one
--- written as JSON text passes through as is)
-local function is_json_script(tag, props)
-  return tag == 'script' and (props.type == 'application/json' or props.type == 'importmap')
-end
-
--- `style={{ color = 'red', ['font-size'] = '2em' }}`
-local function style_value(style)
-  local parts = {}
-  for _, key in ipairs(sorted_keys(style)) do
-    parts[#parts + 1] = key .. ': ' .. tostring(style[key])
-  end
-  return table.concat(parts, '; ')
-end
-
--- cx(...) joins class names: strings and numbers are kept, `false` / `nil`
--- are dropped, and a table is flattened (array entries, then truthy string
--- keys), so conditional and nested classes compose:
---
---   class={cx('btn', active && 'on', { 'a', 'b' })}
---   class={{ 'btn', 'btn-lg', active = isActive }}   -- the class attribute's own table form
-local function append_class(parts, v)
-  if v == nil or v == false then
-    return
-  end
-  local t = type(v)
-  if t == 'string' or t == 'number' then
-    parts[#parts + 1] = tostring(v)
-  elseif t == 'table' and getmetatable(v) == nil then
-    for _, name in ipairs(v) do
-      append_class(parts, name)
-    end
-    for _, key in ipairs(sorted_keys(v)) do
-      if v[key] then parts[#parts + 1] = key end
-    end
-  end
-end
-
-function M.cx(...)
-  local parts = {}
-  for i = 1, select('#', ...) do
-    append_class(parts, (select(i, ...)))
-  end
-  return table.concat(parts, ' ')
-end
-
--- `class={{ 'btn', 'btn-lg', active = isActive }}`
-local function class_value(class)
-  return M.cx(class)
-end
 
 -- What's kept for a page between renders. `mount` / `dispatch` use the
 -- default one; each `session()` has its own, so one lua state can serve many
@@ -450,13 +96,6 @@ end
 local function event_name(key)
   local event = key:match('^on:(.+)$') or key:match('^on(%a.*)$')
   return event and event:lower()
-end
-
--- js string literal (single quoted), safe in html attributes and <script>
-local function js_string(s)
-  return "'" .. tostring(s):gsub('[%c\'"\\<>&]', function(c)
-    return string.format('\\u%04x', c:byte())
-  end) .. "'"
 end
 
 -- Component instances. Each component rendered gets an id from its position
@@ -586,7 +225,7 @@ local function render_element(buf, node, path, owners)
         buf[#buf + 1] = child -- (JSON text, written in the page)
         empty = false
       elseif child ~= false and child ~= true then
-        buf[#buf + 1] = M.json(child)[1]
+        buf[#buf + 1] = json.json(child)[1]
         empty = false
       end
     end
@@ -802,132 +441,6 @@ function M.state(init)
   return value
 end
 
--- Scoped styles. `css(rules)` turns lua tables into css, w/ class names
--- generated from a hash of the rules (so they're the same everywhere the rules
--- are), and returns them by name:
---
---   local s = css({
---     card = {
---       padding = '1rem',
---       backgroundColor = '#222',        -- (or background_color)
---       ['&:hover'] = { borderColor = 'gold' }, -- `&` is the class
---       ['$title'] = { margin = 0 },     -- `$name` is another class here
---       ['img'] = { width = '100%' },    -- descendants
---       ['@media (max-width: 600px)'] = { padding = '.5rem' },
---     },
---     title = { color = 'gold' },
---   })
---   <section class={s.card}><h2 class={s.title}>hi</h2></section>
---
--- `document` includes all the styles (in a <style> in the <head>, which is
--- added to an <html> w/o one, or at the start), and `styles()` returns them, to put them somewhere else (ex. in a
--- shadow root).
-
-local sheets = {} -- css text of each `css` call (in order, no duplicates)
-local sheet_hashes = {}
-
-local BASE36 = '0123456789abcdefghijklmnopqrstuvwxyz'
-local function hash(s)
-  local h = 5381
-  for i = 1, #s do
-    h = (h * 33 + s:byte(i)) % 4294967296
-  end
-  local out = ''
-  repeat
-    local digit = h % 36
-    out = BASE36:sub(digit + 1, digit + 1) .. out
-    h = (h - digit) / 36
-  until h == 0
-  return out
-end
-
--- fontSize / font_size -> font-size
-local function property(name)
-  return (name:gsub('_', '-'):gsub('(%l)(%u)', function(a, b)
-    return a .. '-' .. b:lower()
-  end))
-end
-
--- Generated class names end w/ HASH until the hash (of the css w/ them) is
--- known. (Not \0, lua 5.1 patterns can't have it.)
-local HASH = '\1'
-
-local function css_rule(selector, rules, out)
-  local declarations, nested = {}, {}
-  for _, key in ipairs(sorted_keys(rules)) do
-    local value = rules[key]
-    if type(value) == 'table' then
-      nested[#nested + 1] = key
-    else
-      declarations[#declarations + 1] = property(key) .. ': ' .. tostring(value) .. ';'
-    end
-  end
-  if #declarations > 0 then
-    out[#out + 1] = selector .. ' { ' .. table.concat(declarations, ' ') .. ' }'
-  end
-
-  for _, key in ipairs(nested) do
-    local refs = key:gsub('%$([%w_]+)', '.%1-' .. HASH)
-    if key:sub(1, 1) == '@' then
-      local inner = {}
-      css_rule(selector, rules[key], inner)
-      out[#out + 1] = key .. ' { ' .. table.concat(inner, ' ') .. ' }'
-    elseif refs:find('&', 1, true) then
-      css_rule((refs:gsub('&', function() return selector end)), rules[key], out)
-    else
-      css_rule(selector .. ' ' .. refs, rules[key], out)
-    end
-  end
-end
-
--- A top-level `@` key is an at-rule of its own, not a class: its keys are
--- the rule's own selectors, as written (`from`, `50%`, ...), ex.
--- `['@keyframes float'] = { from = { opacity = 0 }, to = { opacity = 1 } }`.
--- Its name isn't hashed, so pick one that won't collide.
-local function is_at_rule(name)
-  return name:sub(1, 1) == '@'
-end
-
-function M.css(rules)
-  assert(type(rules) == 'table', 'markup: css requires a table of rules, by class name')
-  local out = {}
-  for _, name in ipairs(sorted_keys(rules)) do
-    assert(type(rules[name]) == 'table', 'markup: css rules for ' .. name .. ' must be a table')
-    if is_at_rule(name) then
-      local inner = {}
-      for _, selector in ipairs(sorted_keys(rules[name])) do
-        css_rule(selector, rules[name][selector], inner)
-      end
-      out[#out + 1] = name .. ' { ' .. table.concat(inner, ' ') .. ' }'
-    else
-      css_rule('.' .. name .. '-' .. HASH, rules[name], out)
-    end
-  end
-  local text = table.concat(out, '\n')
-  local h = hash(text)
-
-  if not sheet_hashes[h] then
-    sheet_hashes[h] = true
-    sheets[#sheets + 1] = (text:gsub(HASH, h))
-  end
-
-  local names = {}
-  for _, name in ipairs(sorted_keys(rules)) do
-    if not is_at_rule(name) then
-      names[name] = name .. '-' .. h
-    end
-  end
-  return names
-end
-
--- styles() returns all the styles from `css`, as a <style> (or '' if none).
-function M.styles()
-  if #sheets == 0 then
-    return ''
-  end
-  return '<style data-midnight-css>\n' .. table.concat(sheets, '\n') .. '\n</style>'
-end
-
 -- Custom elements: `elements(src, tags)` returns components for the custom
 -- elements of a js module (a library), by name. They render their tag (w/
 -- their props as attributes, and their children), and a page that uses any of
@@ -988,95 +501,6 @@ function M.scripts()
   return table.concat(out)
 end
 
--- Client side of actions: calls the rpc endpoint w/ the action id and a
--- summary of the event, then updates the page w/ the response (see
--- `dispatch`): each `<template data-midnight-target="id">` replaces the component
--- w/ that id, otherwise it's the whole page. Updates are morphed (w/
--- idiomorph, see `mount`), or swapped if it isn't loaded. Calls are queued, so
--- they run in order. If the server state is gone (ex. after a restart), or the
--- page is out of sync, it reloads.
-local CLIENT = [[
-(() => {
-  const cfg = %s
-  let queue = Promise.resolve()
-  // submitted is the focused input of a submitted form, and its value then
-  const morph = (from, to, submitted) => {
-    if (window.Idiomorph) {
-      // keeps focus, selection, and what's being typed in the focused input.
-      // Only for inputs: idiomorph skips the focused element's children, so
-      // ex. a clicked (focused) button's text would never update.
-      const active = document.activeElement
-      let typing = !!active && active.matches('input, textarea, select, [contenteditable]')
-      // a form submitted w/ Enter sent what was typed, so the server's markup
-      // wins (ex. clears the input), like when its button is clicked. Unless
-      // more was typed while the action ran.
-      if (submitted && submitted.el === active && active.value === submitted.value) typing = false
-      Idiomorph.morph(from, to, { ignoreActiveValue: typing })
-    } else {
-      from.replaceWith(to)
-    }
-  }
-  const summarize = (e) => {
-    const t = e.target || {}
-    const data = { type: e.type }
-    if (typeof t.value === 'string') data.value = t.value
-    if (t.type === 'checkbox' || t.type === 'radio') data.checked = t.checked
-    if (typeof e.key === 'string') data.key = e.key
-    if (e.type === 'submit') {
-      e.preventDefault()
-      data.form = Object.fromEntries(new FormData(t))
-    }
-    return data
-  }
-  window.midnight = {
-    rpc(id, e) {
-      const data = summarize(e)
-      const active = document.activeElement
-      const submitted = e.type === 'submit' && active && e.target.contains(active)
-        ? { el: active, value: active.value }
-        : null
-      queue = queue.then(async () => {
-        const res = await fetch(cfg.rpc ?? location.pathname + location.search, {
-          method: 'POST',
-          headers: { ...cfg.headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, data }),
-        })
-        if (res.status === 410) return location.reload()
-        if (!res.ok) throw new Error(`midnight.rpc ${id}: ${res.status} ${await res.text()}`)
-        const html = await res.text()
-        const page = new DOMParser().parseFromString(html, 'text/html')
-        const fragments = page.querySelectorAll('template[data-midnight-target]')
-        if (fragments.length === 0) {
-          if (html.trim() !== '') morph(document.body, page.body, submitted)
-          return
-        }
-        for (const fragment of fragments) {
-          const id = CSS.escape(fragment.dataset.midnightTarget)
-          const target = document.querySelector(`[data-midnight~="${id}"]`)
-          const next = fragment.content.firstElementChild
-          if (!target || !next) return location.reload()
-          morph(target, next, submitted)
-        }
-      }).catch(console.error)
-    },
-  }
-})()
-]]
-
--- idiomorph (https://github.com/bigskysoftware/idiomorph) is vendored as
--- `midnight.markup.idiomorph` (midnight preloads it, elsewhere put it next to this
--- file). If it's missing, it's loaded from a cdn instead.
-local MORPH_CDN = 'https://unpkg.com/idiomorph@0.8.0/dist/idiomorph.min.js'
-
-local function vendored_morph()
-  local ok, source = pcall(require, 'midnight.markup.idiomorph')
-  if ok and type(source) == 'string' then
-    return { inline = source }
-  end
-  return { src = MORPH_CDN }
-end
-
-
 -- mount(root, { rpc, headers, morph }) renders `root()` as the page, and
 -- makes functions in `on*` attributes work: they're registered as actions,
 -- and clicking (etc.) POSTs `{ id, data }` (json) to the `rpc` url (or w/o
@@ -1084,7 +508,8 @@ end
 -- w/ `dispatch(id, data)` (what changed on the page).
 -- `headers` are sent along (ex. to find this page's state on the server). A
 -- 410 (gone) response reloads the page. `morph` is how updates are applied:
--- by default w/ idiomorph (inlined in the page, see `vendored_morph`), a url
+-- by default w/ idiomorph (inlined in the page, see `vendored_morph` in
+-- markup/client.lua), a url
 -- to load it from instead, or false to swap elements (loses focus, etc.).
 --
 -- The host has to keep this lua state alive between the page and its actions
@@ -1095,7 +520,7 @@ function M.mount(root, opts)
   assert(opts.rpc == nil or type(opts.rpc) == 'string', 'markup: mount: rpc must be a url (a string)')
   local morph = opts.morph
   if morph == nil then
-    morph = vendored_morph()
+    morph = client.vendored_morph()
   elseif type(morph) == 'string' then
     morph = { src = morph }
   end
@@ -1303,7 +728,7 @@ function M.document(node)
   end
   local rpc = P.mounted.rpc and js_string(P.mounted.rpc) or 'null'
   local cfg = '{ rpc: ' .. rpc .. ', headers: { ' .. table.concat(headers, ', ') .. ' } }'
-  local script = '<script>' .. CLIENT:format(cfg) .. '</script>'
+  local script = '<script>' .. client.CLIENT:format(cfg) .. '</script>'
   if P.mounted.morph and P.mounted.morph.src then
     script = '<script src="' .. escape(P.mounted.morph.src) .. '"></script>' .. script
   elseif P.mounted.morph then
@@ -1316,10 +741,6 @@ function M.document(node)
   return html .. script
 end
 
-M.escape = escape
-
 Node.__tostring = M.render
-Raw.__tostring = function(self) return self[1] end
-Json.__tostring = function(self) return self[1] end
 
 return M

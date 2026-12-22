@@ -23,7 +23,7 @@ func TestMarkupMorphJS(t *testing.T) {
 
 func TestMarkupMountedJS(t *testing.T) {
 	// the client sets window.midnight.rpc, which MarkupMountedJS checks
-	if !strings.Contains(MarkupLibSource, "window.midnight = {\n    rpc(") {
+	if !strings.Contains(markupClientSource, "window.midnight = {\n    rpc(") {
 		t.Fatal("the markup client no longer sets window.midnight.rpc, update MarkupMountedJS")
 	}
 }
