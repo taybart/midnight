@@ -508,6 +508,69 @@ return table.concat(out, '\n'), table.concat(order, ' ', 1, 3)`
 }
 
 // SetMarkupFactory (the CLI's -markup-factory) only takes (dotted) names.
+// A render in an action, or in the page's root function, is a fragment of its
+// own: it doesn't touch the page's state, actions, or what's sent.
+func TestMidnightMarkupRenderFragments(t *testing.T) {
+	for name, tt := range map[string]struct{ action, root string }{
+		"render in action":            {action: "assert(render(<b>{s.n}</b>) == '<b>' .. s.n .. '</b>')"},
+		"tostring in action":          {action: "tostring(<b/>)"},
+		"document in action":          {action: "assert(markup.document(<b/>) == '<!DOCTYPE html><b></b>')"},
+		"component in action":         {action: "render(<Other/>)"},
+		"failed render in action":     {action: "pcall(render, <Bad/>)"},
+		"session in action":           {action: "assert(markup.session():render(<Other/>):find('data-mn-click', 1, true))"},
+		"tostring in root":            {root: "tostring(<b/>)"},
+		"tostring in action and root": {action: "tostring(<b/>)", root: "tostring(<b/>)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			L := NewState()
+			defer L.Close()
+			source := midnightMarkupActionsPrelude + `local Other = () -> {
+  local s = state({ n = 7 })
+  return <i onclick={() -> {}}>{s.n}</i>
+}
+local Bad = () -> { error('bad') }
+local Counter = () -> {
+  local s = state({ n = 0 })
+  return <button onclick={() -> {
+    s.n += 1
+    ` + tt.action + `
+  }}>{s.n}</button>
+}
+local root = () -> {
+  ` + tt.root + `
+  return <main><p>x</p><Counter/></main>
+}
+local page = markup.document(markup.mount(root, { rpc = '/rpc', morph = false }))
+local [click] = ids(page)
+local out = {}
+for i = 1, 3 { table.insert(out, markup.dispatch(click).body) }
+table.insert(out, markup.dispatch('stale').body:match('<main.-</main>'))
+
+-- the same page as a session
+local s = markup.session()
+local id = s:render(root):match('data%-mn%-click="([^"]+)"')
+for i = 1, 3 {
+  assert(s:dispatch(id), 'session action')
+  s:rerender()
+}
+table.insert(out, s:rerender())
+return table.concat(out, '\n')`
+			if err := L.DoMidnightString(source); err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(L.Get(-1).String(), "\n")
+			if len(lines) != 5 {
+				t.Fatalf("got %d lines\n%s", len(lines), strings.Join(lines, "\n"))
+			}
+			for i, want := range []string{">1</button></template>", ">2</button></template>", ">3</button></template>", ">3</button></main>", ">3</button></main>"} {
+				if !strings.HasSuffix(lines[i], want) {
+					t.Errorf("line %d: got %q, want ...%s", i, lines[i], want)
+				}
+			}
+		})
+	}
+}
+
 func TestMidnightSetMarkupFactory(t *testing.T) {
 	var opts parse.MidnightOptions
 	if err := opts.SetMarkupFactory("harmony.ui.h"); err != nil || opts.MarkupFactory != "harmony.ui.h" {

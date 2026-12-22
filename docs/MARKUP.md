@@ -285,6 +285,9 @@ The host has to run the page and its actions in the same lua state (the
   `false` to replace elements.
 - **Ordering and errors**: actions are sent one at a time, in order. A 410
   response (ex. the server's state for the page is gone) reloads the page.
+- **Rendering in actions**: `render(node)` (or `tostring(node)`) in an action
+  makes a fragment of its own, ex. to publish over a websocket. It doesn't
+  affect the page or its state. Functions in its `on*` attributes are left out.
 - Pages w/o any actions are static: no client script (`is_interactive()` is
   false).
 

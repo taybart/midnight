@@ -418,6 +418,30 @@ end
 -- The page being rendered.
 local P = new_page()
 
+-- Whether a render is a fragment of its own instead of the page: set while
+-- actions and root functions run (see `detached`), which can render (ex.
+-- `tostring(<b/>)`) w/o being part of the page's render.
+local fragments = false
+
+-- with_page(page, is_fragments, fn, ...) returns `fn(...)`, w/ `page` as the
+-- page being rendered.
+local function with_page(page, is_fragments, fn, ...)
+  local previous, previous_fragments = P, fragments
+  P, fragments = page, is_fragments
+  local ok, result = pcall(fn, ...)
+  P, fragments = previous, previous_fragments
+  if not ok then
+    error(result, 0)
+  end
+  return result
+end
+
+-- detached calls `fn`, w/ any renders in it on pages of their own, so they
+-- don't reset the current page's state and actions.
+local function detached(fn, ...)
+  return with_page(P, true, fn, ...)
+end
+
 -- Actions (see `mount`): functions in `on*` attributes, by id. Ids are the
 -- id of the component they're in and their position in it (ex. `r:1.2:3#1`),
 -- so they don't change when other components do.
@@ -710,6 +734,9 @@ function M.render(node)
   -- renders can nest (ex. `tostring(<b/>)` in a component), only the
   -- outermost one starts / finishes a render
   local outermost = render_depth == 0
+  if outermost and fragments then
+    return with_page(new_page(), false, M.render, node)
+  end
   local root = 'r'
   local parent, parent_frame = current, frame
   if outermost then
@@ -1161,14 +1188,14 @@ function M.dispatch(id, data)
   if not action then
     -- a stale action, ex. a second click on a button the first one removed:
     -- the client is out of date, so it gets the whole page
-    return { headers = headers, body = M.document(P.mounted.root()) }
+    return { headers = headers, body = M.document(detached(P.mounted.root)) }
   end
 
   local before, sent = P.last_render, P.sent_sheets
   dispatching = true
   local ok, page = pcall(function()
-    action(data or {})
-    return M.document(P.mounted.root())
+    detached(action, data or {})
+    return M.document(detached(P.mounted.root))
   end)
   dispatching = false
   if not ok then
@@ -1214,14 +1241,7 @@ function Session:render(root)
   end
   local page = self.page
   page.mounted = { root = root, attrs = 'data' }
-  local previous = P
-  P = page
-  local ok, html = pcall(function() return M.render(root()) end)
-  P = previous
-  if not ok then
-    error(html, 0)
-  end
-  return html
+  return with_page(page, false, function() return M.render(detached(root)) end)
 end
 
 -- rerender() renders the root of the last `render` again.
@@ -1250,6 +1270,9 @@ end
 -- document(node) is like render, but prefixed w/ `<!DOCTYPE html>`. For a
 -- mounted page w/ actions, it includes the client script.
 function M.document(node)
+  if fragments and render_depth == 0 then
+    return with_page(new_page(), false, M.document, node)
+  end
   local html = M.render(node)
   local styles = M.styles() .. M.scripts()
   if styles ~= '' then
