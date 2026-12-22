@@ -615,8 +615,8 @@ redo:
 
 // Find returns the matches of the Lua pattern p in src (from offset, at
 // most limit of them, -1 for all). Compiled patterns are cached, and run as a
-// plain byte search (literal patterns) or w/ Go's regexp when that matches
-// exactly like the pattern VM (see fast.go), else w/ the VM.
+// plain byte search (literal patterns), w/ a direct matcher, or w/ Go's regexp
+// when those match exactly like the pattern VM (see fast.go), else w/ the VM.
 func Find(p string, src []byte, offset, limit int) (matches []*MatchData, err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -633,6 +633,13 @@ func Find(p string, src []byte, offset, limit int) (matches []*MatchData, err er
 		return prog.findLiteral(src, offset, limit), nil
 	case prog.set != nil:
 		return prog.findSet(src, offset, limit), nil
+	}
+	if prog.items != nil {
+		if matches, ok := prog.findDirect(src, offset, limit); ok {
+			return matches, nil
+		}
+	}
+	switch {
 	case prog.re != nil && !(prog.wide && hasHighByte(src, offset)):
 		return prog.findRegexp(src, offset, limit), nil
 	}

@@ -15,23 +15,27 @@ import (
 //   - set: a pattern that's one class (ex. `[&<>"']`, `%s`, `[^%w_]`) is a
 //     scan for the first byte in it (a table of the bytes it matches, made
 //     w/ the class itself, so it matches exactly what the VM does)
-//   - regexp: most other patterns translate to an equivalent Go regexp
-//     (RE2's leftmost-first matching w/ greedy / lazy repeats is what the
-//     backtracking VM does, as Lua patterns have no alternation)
+//   - direct: most other patterns run on a small backtracking matcher (see
+//     direct.go), unless that takes too long
+//   - regexp: if it does, they run on Go's regexp, if they translate to an
+//     equivalent one (RE2's leftmost-first matching w/ greedy / lazy repeats is
+//     what the backtracking VM does, as Lua patterns have no alternation)
 //
-// Anything that doesn't translate exactly (%b, back references, non-ASCII
-// pattern bytes, %A etc. inside a set, ...) runs on the VM. Go's regexp works
-// on UTF-8 runes, Lua patterns on bytes: they only differ for classes that
-// match bytes >= 0x80 (`.`, `[^...]`, %A, %S, ...), so patterns w/ those
-// ("wide" ones) use the VM on subjects that have such bytes.
+// Anything else (%b, back references, ...) runs on the VM. Go's regexp works on
+// UTF-8 runes, Lua patterns on bytes: they only differ for classes that match
+// bytes >= 0x80 (`.`, `[^...]`, %A, %S, ...), so patterns w/ those ("wide" ones)
+// use the VM instead of the regexp on subjects that have such bytes.
 
 // program is a compiled pattern.
 type program struct {
 	pat   *seqPattern
 	insts []inst
 
-	lit  []byte         // the pattern's bytes, if it's literal
-	set  *[256]bool     // the bytes it matches, if it's one class
+	lit   []byte     // the pattern's bytes, if it's literal
+	set   *[256]bool // the bytes it matches, if it's one class
+	items []item     // the pattern for the direct matcher, if it can run it
+	ncaps int        // captures in items
+
 	re   *regexp.Regexp // the pattern as a regexp, if it translates
 	wide bool           // re has classes that can match bytes >= 0x80
 	pos  []bool         // per capture: is it a position capture `()`
@@ -75,6 +79,7 @@ func compileProgram(p string) *program {
 		prog.set = set
 		return prog
 	}
+	prog.items, prog.ncaps, _ = directItems(pat)
 	t := &translator{}
 	if t.seq(pat) {
 		expr := "(?s)" + t.b.String()

@@ -49,6 +49,23 @@ func checkSame(t *testing.T, p string, src []byte, offset, limit int) {
 		t.Fatalf("pattern %q on %q (offset %d, limit %d, %s):\n fast %v\n vm   %v",
 			p, src, offset, limit, engine, captures(fast), captures(vm))
 	}
+	if vmErr != nil {
+		return
+	}
+	// each engine on its own
+	prog := getProgram(p)
+	if prog.items != nil {
+		if got, ok := prog.findDirect(src, offset, limit); ok && !reflect.DeepEqual(captures(got), captures(vm)) {
+			t.Fatalf("pattern %q on %q (offset %d, limit %d, direct):\n direct %v\n vm     %v",
+				p, src, offset, limit, captures(got), captures(vm))
+		}
+	}
+	if prog.re != nil && !(prog.wide && hasHighByte(src, offset)) {
+		if got := prog.findRegexp(src, offset, limit); !reflect.DeepEqual(captures(got), captures(vm)) {
+			t.Fatalf("pattern %q on %q (offset %d, limit %d, regexp):\n regexp %v\n vm     %v",
+				p, src, offset, limit, captures(got), captures(vm))
+		}
+	}
 }
 
 func TestFastPaths(t *testing.T) {
