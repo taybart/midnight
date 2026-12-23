@@ -369,7 +369,7 @@ type registryHandler interface {
 	registryOverflow()
 }
 type registry struct {
-	array   []LValue
+	array   []value
 	top     int
 	growBy  int
 	maxSize int
@@ -378,7 +378,7 @@ type registry struct {
 }
 
 func newRegistry(handler registryHandler, initialSize int, growBy int, maxSize int, alloc *allocator) *registry {
-	return &registry{make([]LValue, initialSize), 0, growBy, maxSize, alloc, handler}
+	return &registry{make([]value, initialSize), 0, growBy, maxSize, alloc, handler}
 }
 
 func (rg *registry) checkSize(requiredSize int) { // +inline-start
@@ -400,7 +400,7 @@ func (rg *registry) resize(requiredSize int) { // +inline-start
 } // +inline-end
 
 func (rg *registry) forceResize(newSize int) {
-	newSlice := make([]LValue, newSize)
+	newSlice := make([]value, newSize)
 	copy(newSlice, rg.array[:rg.top]) // should we copy the area beyond top? there shouldn't be any valid values there so it shouldn't be necessary.
 	rg.array = newSlice
 }
@@ -417,18 +417,18 @@ func (rg *registry) SetTop(topi int) { // +inline-start
 	oldtopi := rg.top
 	rg.top = topi
 	for i := oldtopi; i < rg.top; i++ {
-		rg.array[i] = LNil
+		rg.array[i] = vNil
 	}
 	// values beyond top don't need to be valid LValues, so setting them to nil is fine
 	// setting them to nil rather than LNil lets us invoke the golang memclr opto
 	if rg.top < oldtopi {
 		nilRange := rg.array[rg.top:oldtopi]
 		for i := range nilRange {
-			nilRange[i] = nil
+			nilRange[i] = value{}
 		}
 	}
 	//for i := rg.top; i < oldtop; i++ {
-	//	rg.array[i] = LNil
+	//	rg.array[i] = vNil
 	//}
 } // +inline-end
 
@@ -436,7 +436,9 @@ func (rg *registry) Top() int {
 	return rg.top
 }
 
-func (rg *registry) Push(v LValue) {
+func (rg *registry) Push(v LValue) { rg.PushV(ofLV(v)) }
+
+func (rg *registry) PushV(v value) {
 	newSize := rg.top + 1
 	// this section is inlined by go-inline
 	// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
@@ -450,15 +452,17 @@ func (rg *registry) Push(v LValue) {
 	rg.top++
 }
 
-func (rg *registry) Pop() LValue {
+func (rg *registry) Pop() LValue { return rg.PopV().lvA(rg.alloc) }
+
+func (rg *registry) PopV() value {
 	v := rg.array[rg.top-1]
-	rg.array[rg.top-1] = LNil
+	rg.array[rg.top-1] = vNil
 	rg.top--
 	return v
 }
 
 func (rg *registry) Get(reg int) LValue {
-	return rg.array[reg]
+	return rg.array[reg].lvA(rg.alloc)
 }
 
 // CopyRange will move a section of values from index `start` to index `regv`
@@ -486,7 +490,7 @@ func (rg *registry) CopyRange(regv, start, limit, n int) { // +inline-start
 	for i := 0; i < n; i++ {
 		srcIdx := start + i
 		if srcIdx >= limit || srcIdx < 0 {
-			rg.array[regv+i] = LNil
+			rg.array[regv+i] = vNil
 		} else {
 			rg.array[regv+i] = rg.array[srcIdx]
 		}
@@ -499,7 +503,7 @@ func (rg *registry) CopyRange(regv, start, limit, n int) { // +inline-start
 	if rg.top < oldtop {
 		nilRange := rg.array[rg.top:oldtop]
 		for i := range nilRange {
-			nilRange[i] = nil
+			nilRange[i] = value{}
 		}
 	}
 } // +inline-end
@@ -516,7 +520,7 @@ func (rg *registry) FillNil(regm, n int) { // +inline-start
 		}
 	}
 	for i := 0; i < n; i++ {
-		rg.array[regm+i] = LNil
+		rg.array[regm+i] = vNil
 	}
 	// values beyond top don't need to be valid LValues, so setting them to nil is fine
 	// setting them to nil rather than LNil lets us invoke the golang memclr opto
@@ -525,7 +529,7 @@ func (rg *registry) FillNil(regm, n int) { // +inline-start
 	if rg.top < oldtop {
 		nilRange := rg.array[rg.top:oldtop]
 		for i := range nilRange {
-			nilRange[i] = nil
+			nilRange[i] = value{}
 		}
 	}
 } // +inline-end
@@ -547,7 +551,7 @@ func (rg *registry) Insert(value LValue, reg int) {
 					rg.resize(requiredSize)
 				}
 			}
-			rg.array[regi] = vali
+			rg.array[regi] = ofLV(vali)
 			if regi >= rg.top {
 				rg.top = regi + 1
 			}
@@ -558,10 +562,10 @@ func (rg *registry) Insert(value LValue, reg int) {
 	for ; top >= reg; top-- {
 		// FIXME consider using copy() here if Insert() is called enough
 		// this section is inlined by go-inline
-		// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+		// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 		{
 			regi := top + 1
-			vali := rg.Get(top)
+			vali := rg.array[top]
 			newSize := regi + 1
 			// this section is inlined by go-inline
 			// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
@@ -591,7 +595,7 @@ func (rg *registry) Insert(value LValue, reg int) {
 				rg.resize(requiredSize)
 			}
 		}
-		rg.array[regi] = vali
+		rg.array[regi] = ofLV(vali)
 		if regi >= rg.top {
 			rg.top = regi + 1
 		}
@@ -599,6 +603,22 @@ func (rg *registry) Insert(value LValue, reg int) {
 }
 
 func (rg *registry) Set(regi int, vali LValue) { // +inline-start
+	newSize := regi + 1
+	// this section is inlined by go-inline
+	// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+	{
+		requiredSize := newSize
+		if requiredSize > cap(rg.array) {
+			rg.resize(requiredSize)
+		}
+	}
+	rg.array[regi] = ofLV(vali)
+	if regi >= rg.top {
+		rg.top = regi + 1
+	}
+} // +inline-end
+
+func (rg *registry) SetV(regi int, vali value) { // +inline-start
 	newSize := regi + 1
 	// this section is inlined by go-inline
 	// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
@@ -624,7 +644,7 @@ func (rg *registry) SetNumber(regi int, vali LNumber) { // +inline-start
 			rg.resize(requiredSize)
 		}
 	}
-	rg.array[regi] = rg.alloc.LNumber2I(vali)
+	rg.array[regi] = ofNum(vali)
 	if regi >= rg.top {
 		rg.top = regi + 1
 	}
@@ -910,15 +930,11 @@ func (ls *LState) currentEnv() *LTable {
 	*/
 }
 
-func (ls *LState) rkValue(idx int) LValue {
-	/*
-		if OpIsK(idx) {
-			return ls.currentFrame.Fn.Proto.Constants[opIndexK(idx)]
-		}
-		return ls.reg.Get(ls.currentFrame.LocalBase + idx)
-	*/
+func (ls *LState) rkValue(idx int) LValue { return ls.rk(idx).lvA(ls.alloc) }
+
+func (ls *LState) rk(idx int) value {
 	if (idx & opBitRk) != 0 {
-		return ls.currentFrame.Fn.Proto.Constants[idx & ^opBitRk]
+		return ls.currentFrame.Fn.Proto.values[idx & ^opBitRk]
 	}
 	return ls.reg.array[ls.currentFrame.LocalBase+idx]
 }
@@ -927,7 +943,7 @@ func (ls *LState) rkString(idx int) string {
 	if (idx & opBitRk) != 0 {
 		return ls.currentFrame.Fn.Proto.stringConstants[idx & ^opBitRk]
 	}
-	return string(ls.reg.array[ls.currentFrame.LocalBase+idx].(LString))
+	return ls.reg.array[ls.currentFrame.LocalBase+idx].box().(LString).String()
 }
 
 func (ls *LState) closeUpvalues(idx int) { // +inline-start
@@ -1055,7 +1071,7 @@ func (ls *LState) initCallFrame(cf *callFrame) { // +inline-start
 				}
 			}
 			for i := nargs; i < np; i++ {
-				ls.reg.array[cf.LocalBase+i] = LNil
+				ls.reg.array[cf.LocalBase+i] = vNil
 			}
 			nargs = np
 			ls.reg.top = newSize
@@ -1076,7 +1092,7 @@ func (ls *LState) initCallFrame(cf *callFrame) { // +inline-start
 				}
 			}
 			for i := np; i < nargs; i++ {
-				ls.reg.array[cf.LocalBase+i] = LNil
+				ls.reg.array[cf.LocalBase+i] = vNil
 			}
 			ls.reg.top = cf.LocalBase + int(proto.NumUsedRegisters)
 		} else {
@@ -1107,7 +1123,7 @@ func (ls *LState) initCallFrame(cf *callFrame) { // +inline-start
 				//ls.reg.Set(cf.LocalBase+nargs+i, ls.reg.Get(cf.LocalBase+i))
 				ls.reg.array[cf.LocalBase+nargs+i] = ls.reg.array[cf.LocalBase+i]
 				//ls.reg.Set(cf.LocalBase+i, LNil)
-				ls.reg.array[cf.LocalBase+i] = LNil
+				ls.reg.array[cf.LocalBase+i] = vNil
 			}
 
 			if CompatVarArg {
@@ -1119,9 +1135,9 @@ func (ls *LState) initCallFrame(cf *callFrame) { // +inline-start
 					}
 					argtb.RawSetString("n", LNumber(nvarargs))
 					//ls.reg.Set(cf.LocalBase+nargs+np, argtb)
-					ls.reg.array[cf.LocalBase+nargs+np] = argtb
+					ls.reg.array[cf.LocalBase+nargs+np] = ofTable(argtb)
 				} else {
-					ls.reg.array[cf.LocalBase+nargs+np] = LNil
+					ls.reg.array[cf.LocalBase+nargs+np] = vNil
 				}
 			}
 			cf.LocalBase += nargs
@@ -1175,7 +1191,7 @@ func (ls *LState) pushCallFrame(cf callFrame, fn LValue, meta bool) { // +inline
 					}
 				}
 				for i := nargs; i < np; i++ {
-					ls.reg.array[cf.LocalBase+i] = LNil
+					ls.reg.array[cf.LocalBase+i] = vNil
 				}
 				nargs = np
 				ls.reg.top = newSize
@@ -1196,7 +1212,7 @@ func (ls *LState) pushCallFrame(cf callFrame, fn LValue, meta bool) { // +inline
 					}
 				}
 				for i := np; i < nargs; i++ {
-					ls.reg.array[cf.LocalBase+i] = LNil
+					ls.reg.array[cf.LocalBase+i] = vNil
 				}
 				ls.reg.top = cf.LocalBase + int(proto.NumUsedRegisters)
 			} else {
@@ -1227,7 +1243,7 @@ func (ls *LState) pushCallFrame(cf callFrame, fn LValue, meta bool) { // +inline
 					//ls.reg.Set(cf.LocalBase+nargs+i, ls.reg.Get(cf.LocalBase+i))
 					ls.reg.array[cf.LocalBase+nargs+i] = ls.reg.array[cf.LocalBase+i]
 					//ls.reg.Set(cf.LocalBase+i, LNil)
-					ls.reg.array[cf.LocalBase+i] = LNil
+					ls.reg.array[cf.LocalBase+i] = vNil
 				}
 
 				if CompatVarArg {
@@ -1239,9 +1255,9 @@ func (ls *LState) pushCallFrame(cf callFrame, fn LValue, meta bool) { // +inline
 						}
 						argtb.RawSetString("n", LNumber(nvarargs))
 						//ls.reg.Set(cf.LocalBase+nargs+np, argtb)
-						ls.reg.array[cf.LocalBase+nargs+np] = argtb
+						ls.reg.array[cf.LocalBase+nargs+np] = ofTable(argtb)
 					} else {
-						ls.reg.array[cf.LocalBase+nargs+np] = LNil
+						ls.reg.array[cf.LocalBase+nargs+np] = vNil
 					}
 				}
 				cf.LocalBase += nargs
@@ -1592,7 +1608,7 @@ func (ls *LState) Push(value LValue) {
 
 // pushNumber is Push for a number, without an allocation for each one.
 func (ls *LState) pushNumber(n LNumber) { // midnight
-	ls.reg.Push(ls.alloc.LNumber2I(n))
+	ls.reg.PushV(ofNum(n))
 }
 
 func (ls *LState) Pop(n int) {
@@ -1700,6 +1716,9 @@ func (ls *LState) ToBool(n int) bool {
 }
 
 func (ls *LState) ToInt(n int) int {
+	if v, ok := ls.numArg(n); ok {
+		return int(v)
+	}
 	if lv, ok := ls.Get(n).(LNumber); ok {
 		return int(lv)
 	}
@@ -1712,6 +1731,9 @@ func (ls *LState) ToInt(n int) int {
 }
 
 func (ls *LState) ToInt64(n int) int64 {
+	if v, ok := ls.numArg(n); ok {
+		return int64(v)
+	}
 	if lv, ok := ls.Get(n).(LNumber); ok {
 		return int64(lv)
 	}
@@ -1724,6 +1746,9 @@ func (ls *LState) ToInt64(n int) int64 {
 }
 
 func (ls *LState) ToNumber(n int) LNumber {
+	if v, ok := ls.numArg(n); ok {
+		return v
+	}
 	return LVAsNumber(ls.Get(n))
 }
 

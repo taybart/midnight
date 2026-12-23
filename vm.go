@@ -55,7 +55,7 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 		case OP_MOVE:
 			v := reg.array[lbase+B]
 			// this section is inlined by go-inline
-			// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+			// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 			{
 				rg := reg
 				regi := RA
@@ -76,9 +76,9 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 			}
 			continue
 		case OP_LOADK:
-			v := proto.Constants[int(inst&0x3ffff)]
+			v := proto.values[int(inst&0x3ffff)]
 			// this section is inlined by go-inline
-			// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+			// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 			{
 				rg := reg
 				regi := RA
@@ -99,9 +99,9 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 			}
 			continue
 		case OP_GETUPVAL:
-			v := cf.Fn.Upvalues[B].Value()
+			v := cf.Fn.Upvalues[B].get()
 			// this section is inlined by go-inline
-			// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+			// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 			{
 				rg := reg
 				regi := RA
@@ -125,18 +125,18 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 			cf.Pc += int(inst&0x3ffff) - opMaxArgSbx
 			continue
 		case OP_TEST:
-			if LVAsBool(reg.array[RA]) == (C == 0) {
+			if reg.array[RA].truthy() == (C == 0) {
 				cf.Pc++
 			} else {
 				cf.Pc = followJump(proto.Code, cf.Pc)
 			}
 			continue
 		case OP_TESTSET:
-			if v := reg.array[lbase+B]; LVAsBool(v) == (C == 0) {
+			if v := reg.array[lbase+B]; v.truthy() == (C == 0) {
 				cf.Pc++
 			} else {
 				// this section is inlined by go-inline
-				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+				// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 				{
 					rg := reg
 					regi := RA
@@ -159,9 +159,9 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 			}
 			continue
 		case OP_GETGLOBAL:
-			if v := cf.Fn.Env.fieldAt(proto.stringConstants[int(inst&0x3ffff)], &proto.hints[pc]); v != LNil {
+			if v := cf.Fn.Env.fieldAt(proto.stringConstants[int(inst&0x3ffff)], &proto.hints[pc]); !v.isNil() {
 				// this section is inlined by go-inline
-				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+				// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 				{
 					rg := reg
 					regi := RA
@@ -183,9 +183,9 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 				continue
 			}
 		case OP_GETTABLEKS:
-			if v := L.getFieldAt(reg.array[lbase+B], L.rkString(C), &proto.hints[pc]); v != nil {
+			if v, ok := L.getFieldAt(reg.array[lbase+B], L.rkString(C), &proto.hints[pc]); ok {
 				// this section is inlined by go-inline
-				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+				// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 				{
 					rg := reg
 					regi := RA
@@ -208,9 +208,9 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 			}
 		case OP_SELF:
 			self := reg.array[lbase+B]
-			if v := L.getFieldAt(self, L.rkString(C), &proto.hints[pc]); v != nil {
+			if v, ok := L.getFieldAt(self, L.rkString(C), &proto.hints[pc]); ok {
 				// this section is inlined by go-inline
-				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+				// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 				{
 					rg := reg
 					regi := RA
@@ -230,7 +230,7 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 					}
 				}
 				// this section is inlined by go-inline
-				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+				// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 				{
 					rg := reg
 					regi := RA + 1
@@ -252,16 +252,16 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 				continue
 			}
 		case OP_SETTABLEKS:
-			if tb, ok := reg.array[RA].(*LTable); ok && tb.setFieldAt(L.rkString(B), L.rkValue(C), &proto.hints[pc]) {
+			if tb := reg.array[RA].table(); tb != nil && tb.setFieldAt(L.rkString(B), L.rk(C), &proto.hints[pc]) {
 				continue
 			}
 		case OP_GETTABLE:
-			if tb, ok := reg.array[lbase+B].(*LTable); ok {
-				if n, ok := L.rkValue(C).(LNumber); ok {
-					if i := int(n); LNumber(i) == n && i > 0 && i <= len(tb.array) {
-						if v := tb.array[i-1]; v != LNil {
+			if tb := reg.array[lbase+B].table(); tb != nil {
+				if n := L.rk(C); n.isNum() {
+					if n, i := n.num(), int(n.num()); LNumber(i) == n && i > 0 && i <= len(tb.array) {
+						if v := tb.array[i-1]; !v.isNil() {
 							// this section is inlined by go-inline
-							// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+							// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 							{
 								rg := reg
 								regi := RA
@@ -285,50 +285,48 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 					}
 				}
 			}
+			v := L.getFieldV(reg.array[lbase+B], L.rk(C))
+			// this section is inlined by go-inline
+			// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
+			{
+				rg := reg
+				regi := RA
+				vali := v
+				newSize := regi + 1
+				// this section is inlined by go-inline
+				// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+				{
+					requiredSize := newSize
+					if requiredSize > cap(rg.array) {
+						rg.resize(requiredSize)
+					}
+				}
+				rg.array[regi] = vali
+				if regi >= rg.top {
+					rg.top = regi + 1
+				}
+			}
+			continue
 		case OP_SETTABLE:
-			if tb, ok := reg.array[RA].(*LTable); ok && !tb.readOnly && tb.Metatable == LNil {
-				if n, ok := L.rkValue(B).(LNumber); ok {
-					if i := int(n); LNumber(i) == n && i > 0 && i < MaxArrayIndex {
+			if tb := reg.array[RA].table(); tb != nil && !tb.readOnly && tb.Metatable == LNil {
+				if n := L.rk(B); n.isNum() {
+					if n, i := n.num(), int(n.num()); LNumber(i) == n && i > 0 && i < MaxArrayIndex {
 						if i <= len(tb.array) {
-							tb.array[i-1] = L.rkValue(C)
+							tb.array[i-1] = L.rk(C)
 							continue
 						}
 						if i == len(tb.array)+1 && tb.array != nil {
-							tb.array = append(tb.array, L.rkValue(C))
+							tb.array = append(tb.array, L.rk(C))
 							continue
 						}
 					}
 				}
 			}
+			L.setFieldV(reg.array[RA], L.rk(B), L.rk(C))
+			continue
 		case OP_LEN:
-			switch v := reg.array[lbase+B].(type) {
-			case *LTable:
-				if v.Metatable == LNil {
-					n := LNumber(v.Len())
-					// this section is inlined by go-inline
-					// source function is 'func (rg *registry) SetNumber(regi int, vali LNumber) ' in '_state.go'
-					{
-						rg := reg
-						regi := RA
-						vali := n
-						newSize := regi + 1
-						// this section is inlined by go-inline
-						// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
-						{
-							requiredSize := newSize
-							if requiredSize > cap(rg.array) {
-								rg.resize(requiredSize)
-							}
-						}
-						rg.array[regi] = rg.alloc.LNumber2I(vali)
-						if regi >= rg.top {
-							rg.top = regi + 1
-						}
-					}
-					continue
-				}
-			case LString:
-				n := LNumber(len(v))
+			if v := reg.array[lbase+B]; v.isString() {
+				n := LNumber(len(v.str()))
 				// this section is inlined by go-inline
 				// source function is 'func (rg *registry) SetNumber(regi int, vali LNumber) ' in '_state.go'
 				{
@@ -344,7 +342,30 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 							rg.resize(requiredSize)
 						}
 					}
-					rg.array[regi] = rg.alloc.LNumber2I(vali)
+					rg.array[regi] = ofNum(vali)
+					if regi >= rg.top {
+						rg.top = regi + 1
+					}
+				}
+				continue
+			} else if tb := v.table(); tb != nil && tb.Metatable == LNil {
+				n := LNumber(tb.Len())
+				// this section is inlined by go-inline
+				// source function is 'func (rg *registry) SetNumber(regi int, vali LNumber) ' in '_state.go'
+				{
+					rg := reg
+					regi := RA
+					vali := n
+					newSize := regi + 1
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+					{
+						requiredSize := newSize
+						if requiredSize > cap(rg.array) {
+							rg.resize(requiredSize)
+						}
+					}
+					rg.array[regi] = ofNum(vali)
 					if regi >= rg.top {
 						rg.top = regi + 1
 					}
@@ -352,8 +373,9 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 				continue
 			}
 		case OP_ADD, OP_SUB, OP_MUL, OP_DIV:
-			if v1, ok := L.rkValue(B).(LNumber); ok {
-				if v2, ok := L.rkValue(C).(LNumber); ok {
+			if v1 := L.rk(B); v1.isNum() {
+				if v2 := L.rk(C); v2.isNum() {
+					v1, v2 := v1.num(), v2.num()
 					switch op {
 					case OP_ADD:
 						v1 += v2
@@ -379,7 +401,7 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 								rg.resize(requiredSize)
 							}
 						}
-						rg.array[regi] = rg.alloc.LNumber2I(vali)
+						rg.array[regi] = ofNum(vali)
 						if regi >= rg.top {
 							rg.top = regi + 1
 						}
@@ -388,7 +410,7 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 				}
 			}
 		case OP_EQ:
-			if ret, ok := equalsFast(L.rkValue(B), L.rkValue(C)); ok {
+			if ret, ok := equalsFast(L.rk(B), L.rk(C)); ok {
 				if ret == (RA == lbase) {
 					cf.Pc++
 				} else {
@@ -397,8 +419,9 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 				continue
 			}
 		case OP_LT, OP_LE:
-			if v1, ok := L.rkValue(B).(LNumber); ok {
-				if v2, ok := L.rkValue(C).(LNumber); ok {
+			if v1 := L.rk(B); v1.isNum() {
+				if v2 := L.rk(C); v2.isNum() {
+					v1, v2 := v1.num(), v2.num()
 					ret := v1 < v2
 					if op == OP_LE {
 						ret = v1 <= v2
@@ -412,15 +435,15 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 				}
 			}
 		case OP_TFORLOOP:
-			fn, ok := reg.array[RA].(*LFunction)
-			if !ok || fn.iter == nil {
+			fn := reg.array[RA].function()
+			if fn == nil || fn.iter == nil {
 				break
 			}
-			tb, ok := reg.array[RA+1].(*LTable)
-			if !ok {
+			tb := reg.array[RA+1].table()
+			if tb == nil {
 				break
 			}
-			if k, v, ok := fn.iter(tb, reg.array[RA+2], reg.alloc); ok {
+			if k, v, ok := fn.iter(tb, reg.array[RA+2]); ok {
 				// this section is inlined by go-inline
 				// source function is 'func (rg *registry) SetTop(topi int) ' in '_state.go'
 				{
@@ -437,22 +460,22 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 					oldtopi := rg.top
 					rg.top = topi
 					for i := oldtopi; i < rg.top; i++ {
-						rg.array[i] = LNil
+						rg.array[i] = vNil
 					}
 					// values beyond top don't need to be valid LValues, so setting them to nil is fine
 					// setting them to nil rather than LNil lets us invoke the golang memclr opto
 					if rg.top < oldtopi {
 						nilRange := rg.array[rg.top:oldtopi]
 						for i := range nilRange {
-							nilRange[i] = nil
+							nilRange[i] = value{}
 						}
 					}
 					//for i := rg.top; i < oldtop; i++ {
-					//	rg.array[i] = LNil
+					//	rg.array[i] = vNil
 					//}
 				}
 				// this section is inlined by go-inline
-				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+				// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 				{
 					rg := reg
 					regi := RA + 3
@@ -473,7 +496,7 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 				}
 				if C > 1 {
 					// this section is inlined by go-inline
-					// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+					// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 					{
 						rg := reg
 						regi := RA + 4
@@ -493,9 +516,9 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 						}
 					}
 				}
-				if k != LNil {
+				if !k.isNil() {
 					// this section is inlined by go-inline
-					// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+					// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 					{
 						rg := reg
 						regi := RA + 2
@@ -520,69 +543,65 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 				continue
 			}
 		case OP_FORLOOP:
-			if init, ok := reg.array[RA].(LNumber); ok {
-				limit, ok1 := reg.array[RA+1].(LNumber)
-				step, ok2 := reg.array[RA+2].(LNumber)
-				if ok1 && ok2 {
-					init += step
-					if (step > 0 && init <= limit) || (step <= 0 && init >= limit) {
-						v := reg.alloc.LNumber2I(init)
-						reg.array[RA] = v
+			if v0, v1, v2 := reg.array[RA], reg.array[RA+1], reg.array[RA+2]; v0.isNum() && v1.isNum() && v2.isNum() {
+				init, limit, step := v0.num()+v2.num(), v1.num(), v2.num()
+				if (step > 0 && init <= limit) || (step <= 0 && init >= limit) {
+					v := ofNum(init)
+					reg.array[RA] = v
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
+					{
+						rg := reg
+						regi := RA + 3
+						vali := v
+						newSize := regi + 1
 						// this section is inlined by go-inline
-						// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+						// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
 						{
-							rg := reg
-							regi := RA + 3
-							vali := v
-							newSize := regi + 1
-							// this section is inlined by go-inline
-							// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
-							{
-								requiredSize := newSize
-								if requiredSize > cap(rg.array) {
-									rg.resize(requiredSize)
-								}
-							}
-							rg.array[regi] = vali
-							if regi >= rg.top {
-								rg.top = regi + 1
+							requiredSize := newSize
+							if requiredSize > cap(rg.array) {
+								rg.resize(requiredSize)
 							}
 						}
-						cf.Pc += int(inst&0x3ffff) - opMaxArgSbx
-					} else {
-						// this section is inlined by go-inline
-						// source function is 'func (rg *registry) SetTop(topi int) ' in '_state.go'
-						{
-							rg := reg
-							topi := RA + 1
-							// this section is inlined by go-inline
-							// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
-							{
-								requiredSize := topi
-								if requiredSize > cap(rg.array) {
-									rg.resize(requiredSize)
-								}
-							}
-							oldtopi := rg.top
-							rg.top = topi
-							for i := oldtopi; i < rg.top; i++ {
-								rg.array[i] = LNil
-							}
-							// values beyond top don't need to be valid LValues, so setting them to nil is fine
-							// setting them to nil rather than LNil lets us invoke the golang memclr opto
-							if rg.top < oldtopi {
-								nilRange := rg.array[rg.top:oldtopi]
-								for i := range nilRange {
-									nilRange[i] = nil
-								}
-							}
-							//for i := rg.top; i < oldtop; i++ {
-							//	rg.array[i] = LNil
-							//}
+						rg.array[regi] = vali
+						if regi >= rg.top {
+							rg.top = regi + 1
 						}
 					}
-					continue
+					cf.Pc += int(inst&0x3ffff) - opMaxArgSbx
+				} else {
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) SetTop(topi int) ' in '_state.go'
+					{
+						rg := reg
+						topi := RA + 1
+						// this section is inlined by go-inline
+						// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+						{
+							requiredSize := topi
+							if requiredSize > cap(rg.array) {
+								rg.resize(requiredSize)
+							}
+						}
+						oldtopi := rg.top
+						rg.top = topi
+						for i := oldtopi; i < rg.top; i++ {
+							rg.array[i] = vNil
+						}
+						// values beyond top don't need to be valid LValues, so setting them to nil is fine
+						// setting them to nil rather than LNil lets us invoke the golang memclr opto
+						if rg.top < oldtopi {
+							nilRange := rg.array[rg.top:oldtopi]
+							for i := range nilRange {
+								nilRange[i] = value{}
+							}
+						}
+						//for i := rg.top; i < oldtop; i++ {
+						//	rg.array[i] = vNil
+						//}
+					}
 				}
+				continue
 			}
 		}
 		if jumpTable[op](L, inst, baseframe) == 1 {
@@ -603,21 +622,23 @@ func followJump(code []uint32, pc int) int {
 
 // equalsFast compares values that don't need a metamethod to (ok is false if
 // they might).
-func equalsFast(lhs, rhs LValue) (ret, ok bool) {
-	switch l := lhs.(type) {
-	case LNumber:
-		r, ok := rhs.(LNumber)
-		return ok && l == r, true
-	case LString:
-		r, ok := rhs.(LString)
-		return ok && l == r, true
-	case LBool, *LNilType:
-		return lhs == rhs, true
+func equalsFast(a, b value) (ret, ok bool) {
+	if a.p == nil || b.p == nil {
+		return a.p == b.p && a.num() == b.num(), true
 	}
-	if rhs == LNil {
+	if a.n != b.n {
 		return false, true
 	}
-	return false, false
+	if a.p == b.p {
+		return true, true
+	}
+	switch a.n {
+	case tabString:
+		return a.str() == b.str(), true
+	case tabBool:
+		return *(*bool)(a.p) == *(*bool)(b.p), true
+	}
+	return false, a.isNil()
 }
 
 // regv is the first target register to copy the return values to.
@@ -644,7 +665,7 @@ func copyReturnValues(L *LState, regv, start, n, b int) { // +inline-start
 				}
 			}
 			for i := 0; i < n; i++ {
-				rg.array[regm+i] = LNil
+				rg.array[regm+i] = vNil
 			}
 			// values beyond top don't need to be valid LValues, so setting them to nil is fine
 			// setting them to nil rather than LNil lets us invoke the golang memclr opto
@@ -653,7 +674,7 @@ func copyReturnValues(L *LState, regv, start, n, b int) { // +inline-start
 			if rg.top < oldtop {
 				nilRange := rg.array[rg.top:oldtop]
 				for i := range nilRange {
-					nilRange[i] = nil
+					nilRange[i] = value{}
 				}
 			}
 		}
@@ -678,7 +699,7 @@ func copyReturnValues(L *LState, regv, start, n, b int) { // +inline-start
 			for i := 0; i < n; i++ {
 				srcIdx := start + i
 				if srcIdx >= limit || srcIdx < 0 {
-					rg.array[regv+i] = LNil
+					rg.array[regv+i] = vNil
 				} else {
 					rg.array[regv+i] = rg.array[srcIdx]
 				}
@@ -691,7 +712,7 @@ func copyReturnValues(L *LState, regv, start, n, b int) { // +inline-start
 			if rg.top < oldtop {
 				nilRange := rg.array[rg.top:oldtop]
 				for i := range nilRange {
-					nilRange[i] = nil
+					nilRange[i] = value{}
 				}
 			}
 		}
@@ -712,7 +733,7 @@ func copyReturnValues(L *LState, regv, start, n, b int) { // +inline-start
 					}
 				}
 				for i := 0; i < n; i++ {
-					rg.array[regm+i] = LNil
+					rg.array[regm+i] = vNil
 				}
 				// values beyond top don't need to be valid LValues, so setting them to nil is fine
 				// setting them to nil rather than LNil lets us invoke the golang memclr opto
@@ -721,7 +742,7 @@ func copyReturnValues(L *LState, regv, start, n, b int) { // +inline-start
 				if rg.top < oldtop {
 					nilRange := rg.array[rg.top:oldtop]
 					for i := range nilRange {
-						nilRange[i] = nil
+						nilRange[i] = value{}
 					}
 				}
 			}
@@ -798,7 +819,7 @@ func callGFunction(L *LState, tailcall bool) bool {
 		for i := 0; i < n; i++ {
 			srcIdx := start + i
 			if srcIdx >= limit || srcIdx < 0 {
-				rg.array[regv+i] = LNil
+				rg.array[regv+i] = vNil
 			} else {
 				rg.array[regv+i] = rg.array[srcIdx]
 			}
@@ -811,7 +832,7 @@ func callGFunction(L *LState, tailcall bool) bool {
 		if rg.top < oldtop {
 			nilRange := rg.array[rg.top:oldtop]
 			for i := range nilRange {
-				nilRange[i] = nil
+				nilRange[i] = value{}
 			}
 		}
 	}
@@ -862,9 +883,9 @@ func init() {
 			A := int(inst>>18) & 0xff //GETA
 			RA := lbase + A
 			B := int(inst & 0x1ff) //GETB
-			v := reg.Get(lbase + B)
+			v := reg.array[lbase+B]
 			// this section is inlined by go-inline
-			// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+			// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 			{
 				rg := reg
 				regi := RA
@@ -892,9 +913,9 @@ func init() {
 			A := int(inst>>18) & 0xff //GETA
 			B := int(inst & 0x1ff)    //GETB
 			C := int(inst>>9) & 0x1ff //GETC
-			v := reg.Get(lbase + B)
+			v := reg.array[lbase+B]
 			// this section is inlined by go-inline
-			// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+			// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 			{
 				rg := reg
 				regi := lbase + A
@@ -920,9 +941,9 @@ func init() {
 				pc++
 				A = int(inst>>18) & 0xff //GETA
 				B = int(inst & 0x1ff)    //GETB
-				v := reg.Get(lbase + B)
+				v := reg.array[lbase+B]
 				// this section is inlined by go-inline
-				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+				// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 				{
 					rg := reg
 					regi := lbase + A
@@ -968,7 +989,7 @@ func init() {
 						rg.resize(requiredSize)
 					}
 				}
-				rg.array[regi] = vali
+				rg.array[regi] = ofLV(vali)
 				if regi >= rg.top {
 					rg.top = regi + 1
 				}
@@ -999,7 +1020,7 @@ func init() {
 							rg.resize(requiredSize)
 						}
 					}
-					rg.array[regi] = vali
+					rg.array[regi] = ofLV(vali)
 					if regi >= rg.top {
 						rg.top = regi + 1
 					}
@@ -1020,7 +1041,7 @@ func init() {
 							rg.resize(requiredSize)
 						}
 					}
-					rg.array[regi] = vali
+					rg.array[regi] = ofLV(vali)
 					if regi >= rg.top {
 						rg.top = regi + 1
 					}
@@ -1054,7 +1075,7 @@ func init() {
 							rg.resize(requiredSize)
 						}
 					}
-					rg.array[regi] = vali
+					rg.array[regi] = ofLV(vali)
 					if regi >= rg.top {
 						rg.top = regi + 1
 					}
@@ -1085,7 +1106,7 @@ func init() {
 						rg.resize(requiredSize)
 					}
 				}
-				rg.array[regi] = vali
+				rg.array[regi] = ofLV(vali)
 				if regi >= rg.top {
 					rg.top = regi + 1
 				}
@@ -1116,7 +1137,7 @@ func init() {
 						rg.resize(requiredSize)
 					}
 				}
-				rg.array[regi] = vali
+				rg.array[regi] = ofLV(vali)
 				if regi >= rg.top {
 					rg.top = regi + 1
 				}
@@ -1147,7 +1168,7 @@ func init() {
 						rg.resize(requiredSize)
 					}
 				}
-				rg.array[regi] = vali
+				rg.array[regi] = ofLV(vali)
 				if regi >= rg.top {
 					rg.top = regi + 1
 				}
@@ -1178,7 +1199,7 @@ func init() {
 						rg.resize(requiredSize)
 					}
 				}
-				rg.array[regi] = vali
+				rg.array[regi] = ofLV(vali)
 				if regi >= rg.top {
 					rg.top = regi + 1
 				}
@@ -1203,7 +1224,7 @@ func init() {
 			A := int(inst>>18) & 0xff //GETA
 			RA := lbase + A
 			B := int(inst & 0x1ff) //GETB
-			cf.Fn.Upvalues[B].SetValue(reg.Get(RA))
+			cf.Fn.Upvalues[B].set(reg.array[RA])
 			return 0
 		},
 		func(L *LState, inst uint32, baseframe *callFrame) int { //OP_SETTABLE
@@ -1252,7 +1273,7 @@ func init() {
 						rg.resize(requiredSize)
 					}
 				}
-				rg.array[regi] = vali
+				rg.array[regi] = ofLV(vali)
 				if regi >= rg.top {
 					rg.top = regi + 1
 				}
@@ -1284,7 +1305,7 @@ func init() {
 						rg.resize(requiredSize)
 					}
 				}
-				rg.array[regi] = vali
+				rg.array[regi] = ofLV(vali)
 				if regi >= rg.top {
 					rg.top = regi + 1
 				}
@@ -1304,7 +1325,7 @@ func init() {
 						rg.resize(requiredSize)
 					}
 				}
-				rg.array[regi] = vali
+				rg.array[regi] = ofLV(vali)
 				if regi >= rg.top {
 					rg.top = regi + 1
 				}
@@ -1324,6 +1345,30 @@ func init() {
 			A := int(inst>>18) & 0xff //GETA
 			RA := lbase + A
 			B := int(inst & 0x1ff) //GETB
+			if n := L.rk(B); n.isNum() {
+				v := -n.num()
+				// this section is inlined by go-inline
+				// source function is 'func (rg *registry) SetNumber(regi int, vali LNumber) ' in '_state.go'
+				{
+					rg := reg
+					regi := RA
+					vali := v
+					newSize := regi + 1
+					// this section is inlined by go-inline
+					// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+					{
+						requiredSize := newSize
+						if requiredSize > cap(rg.array) {
+							rg.resize(requiredSize)
+						}
+					}
+					rg.array[regi] = ofNum(vali)
+					if regi >= rg.top {
+						rg.top = regi + 1
+					}
+				}
+				return 0
+			}
 			unaryv := L.rkValue(B)
 			if nm, ok := unaryv.(LNumber); ok {
 				// this section is inlined by go-inline
@@ -1341,7 +1386,7 @@ func init() {
 							rg.resize(requiredSize)
 						}
 					}
-					rg.array[regi] = vali
+					rg.array[regi] = ofLV(vali)
 					if regi >= rg.top {
 						rg.top = regi + 1
 					}
@@ -1367,7 +1412,7 @@ func init() {
 								rg.resize(requiredSize)
 							}
 						}
-						rg.array[regi] = vali
+						rg.array[regi] = ofLV(vali)
 						if regi >= rg.top {
 							rg.top = regi + 1
 						}
@@ -1389,7 +1434,7 @@ func init() {
 									rg.resize(requiredSize)
 								}
 							}
-							rg.array[regi] = vali
+							rg.array[regi] = ofLV(vali)
 							if regi >= rg.top {
 								rg.top = regi + 1
 							}
@@ -1410,7 +1455,7 @@ func init() {
 			A := int(inst>>18) & 0xff //GETA
 			RA := lbase + A
 			B := int(inst & 0x1ff) //GETB
-			if LVIsFalse(reg.Get(lbase + B)) {
+			if !reg.array[lbase+B].truthy() {
 				// this section is inlined by go-inline
 				// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
 				{
@@ -1426,7 +1471,7 @@ func init() {
 							rg.resize(requiredSize)
 						}
 					}
-					rg.array[regi] = vali
+					rg.array[regi] = ofLV(vali)
 					if regi >= rg.top {
 						rg.top = regi + 1
 					}
@@ -1447,7 +1492,7 @@ func init() {
 							rg.resize(requiredSize)
 						}
 					}
-					rg.array[regi] = vali
+					rg.array[regi] = ofLV(vali)
 					if regi >= rg.top {
 						rg.top = regi + 1
 					}
@@ -1479,7 +1524,7 @@ func init() {
 							rg.resize(requiredSize)
 						}
 					}
-					rg.array[regi] = rg.alloc.LNumber2I(vali)
+					rg.array[regi] = ofNum(vali)
 					if regi >= rg.top {
 						rg.top = regi + 1
 					}
@@ -1508,7 +1553,7 @@ func init() {
 									rg.resize(requiredSize)
 								}
 							}
-							rg.array[regi] = rg.alloc.LNumber2I(vali)
+							rg.array[regi] = ofNum(vali)
 							if regi >= rg.top {
 								rg.top = regi + 1
 							}
@@ -1529,7 +1574,7 @@ func init() {
 									rg.resize(requiredSize)
 								}
 							}
-							rg.array[regi] = vali
+							rg.array[regi] = ofLV(vali)
 							if regi >= rg.top {
 								rg.top = regi + 1
 							}
@@ -1551,7 +1596,7 @@ func init() {
 								rg.resize(requiredSize)
 							}
 						}
-						rg.array[regi] = rg.alloc.LNumber2I(vali)
+						rg.array[regi] = ofNum(vali)
 						if regi >= rg.top {
 							rg.top = regi + 1
 						}
@@ -1588,7 +1633,7 @@ func init() {
 						rg.resize(requiredSize)
 					}
 				}
-				rg.array[regi] = vali
+				rg.array[regi] = ofLV(vali)
 				if regi >= rg.top {
 					rg.top = regi + 1
 				}
@@ -1710,7 +1755,7 @@ func init() {
 							rg.resize(requiredSize)
 						}
 					}
-					rg.array[regi] = vali
+					rg.array[regi] = ofLV(vali)
 					if regi >= rg.top {
 						rg.top = regi + 1
 					}
@@ -1791,7 +1836,7 @@ func init() {
 								}
 							}
 							for i := nargs; i < np; i++ {
-								ls.reg.array[cf.LocalBase+i] = LNil
+								ls.reg.array[cf.LocalBase+i] = vNil
 							}
 							nargs = np
 							ls.reg.top = newSize
@@ -1812,7 +1857,7 @@ func init() {
 								}
 							}
 							for i := np; i < nargs; i++ {
-								ls.reg.array[cf.LocalBase+i] = LNil
+								ls.reg.array[cf.LocalBase+i] = vNil
 							}
 							ls.reg.top = cf.LocalBase + int(proto.NumUsedRegisters)
 						} else {
@@ -1843,7 +1888,7 @@ func init() {
 								//ls.reg.Set(cf.LocalBase+nargs+i, ls.reg.Get(cf.LocalBase+i))
 								ls.reg.array[cf.LocalBase+nargs+i] = ls.reg.array[cf.LocalBase+i]
 								//ls.reg.Set(cf.LocalBase+i, LNil)
-								ls.reg.array[cf.LocalBase+i] = LNil
+								ls.reg.array[cf.LocalBase+i] = vNil
 							}
 
 							if CompatVarArg {
@@ -1855,9 +1900,9 @@ func init() {
 									}
 									argtb.RawSetString("n", LNumber(nvarargs))
 									//ls.reg.Set(cf.LocalBase+nargs+np, argtb)
-									ls.reg.array[cf.LocalBase+nargs+np] = argtb
+									ls.reg.array[cf.LocalBase+nargs+np] = ofTable(argtb)
 								} else {
-									ls.reg.array[cf.LocalBase+nargs+np] = LNil
+									ls.reg.array[cf.LocalBase+nargs+np] = vNil
 								}
 							}
 							cf.LocalBase += nargs
@@ -1973,7 +2018,7 @@ func init() {
 								}
 							}
 							for i := nargs; i < np; i++ {
-								ls.reg.array[cf.LocalBase+i] = LNil
+								ls.reg.array[cf.LocalBase+i] = vNil
 							}
 							nargs = np
 							ls.reg.top = newSize
@@ -1994,7 +2039,7 @@ func init() {
 								}
 							}
 							for i := np; i < nargs; i++ {
-								ls.reg.array[cf.LocalBase+i] = LNil
+								ls.reg.array[cf.LocalBase+i] = vNil
 							}
 							ls.reg.top = cf.LocalBase + int(proto.NumUsedRegisters)
 						} else {
@@ -2025,7 +2070,7 @@ func init() {
 								//ls.reg.Set(cf.LocalBase+nargs+i, ls.reg.Get(cf.LocalBase+i))
 								ls.reg.array[cf.LocalBase+nargs+i] = ls.reg.array[cf.LocalBase+i]
 								//ls.reg.Set(cf.LocalBase+i, LNil)
-								ls.reg.array[cf.LocalBase+i] = LNil
+								ls.reg.array[cf.LocalBase+i] = vNil
 							}
 
 							if CompatVarArg {
@@ -2037,9 +2082,9 @@ func init() {
 									}
 									argtb.RawSetString("n", LNumber(nvarargs))
 									//ls.reg.Set(cf.LocalBase+nargs+np, argtb)
-									ls.reg.array[cf.LocalBase+nargs+np] = argtb
+									ls.reg.array[cf.LocalBase+nargs+np] = ofTable(argtb)
 								} else {
-									ls.reg.array[cf.LocalBase+nargs+np] = LNil
+									ls.reg.array[cf.LocalBase+nargs+np] = vNil
 								}
 							}
 							cf.LocalBase += nargs
@@ -2071,7 +2116,7 @@ func init() {
 					for i := 0; i < n; i++ {
 						srcIdx := start + i
 						if srcIdx >= limit || srcIdx < 0 {
-							rg.array[regv+i] = LNil
+							rg.array[regv+i] = vNil
 						} else {
 							rg.array[regv+i] = rg.array[srcIdx]
 						}
@@ -2084,7 +2129,7 @@ func init() {
 					if rg.top < oldtop {
 						nilRange := rg.array[rg.top:oldtop]
 						for i := range nilRange {
-							nilRange[i] = nil
+							nilRange[i] = value{}
 						}
 					}
 				}
@@ -2152,7 +2197,7 @@ func init() {
 								}
 							}
 							for i := 0; i < n; i++ {
-								rg.array[regm+i] = LNil
+								rg.array[regm+i] = vNil
 							}
 							// values beyond top don't need to be valid LValues, so setting them to nil is fine
 							// setting them to nil rather than LNil lets us invoke the golang memclr opto
@@ -2161,7 +2206,7 @@ func init() {
 							if rg.top < oldtop {
 								nilRange := rg.array[rg.top:oldtop]
 								for i := range nilRange {
-									nilRange[i] = nil
+									nilRange[i] = value{}
 								}
 							}
 						}
@@ -2186,7 +2231,7 @@ func init() {
 							for i := 0; i < n; i++ {
 								srcIdx := start + i
 								if srcIdx >= limit || srcIdx < 0 {
-									rg.array[regv+i] = LNil
+									rg.array[regv+i] = vNil
 								} else {
 									rg.array[regv+i] = rg.array[srcIdx]
 								}
@@ -2199,7 +2244,7 @@ func init() {
 							if rg.top < oldtop {
 								nilRange := rg.array[rg.top:oldtop]
 								for i := range nilRange {
-									nilRange[i] = nil
+									nilRange[i] = value{}
 								}
 							}
 						}
@@ -2220,7 +2265,7 @@ func init() {
 									}
 								}
 								for i := 0; i < n; i++ {
-									rg.array[regm+i] = LNil
+									rg.array[regm+i] = vNil
 								}
 								// values beyond top don't need to be valid LValues, so setting them to nil is fine
 								// setting them to nil rather than LNil lets us invoke the golang memclr opto
@@ -2229,7 +2274,7 @@ func init() {
 								if rg.top < oldtop {
 									nilRange := rg.array[rg.top:oldtop]
 									for i := range nilRange {
-										nilRange[i] = nil
+										nilRange[i] = value{}
 									}
 								}
 							}
@@ -2264,7 +2309,7 @@ func init() {
 							}
 						}
 						for i := 0; i < n; i++ {
-							rg.array[regm+i] = LNil
+							rg.array[regm+i] = vNil
 						}
 						// values beyond top don't need to be valid LValues, so setting them to nil is fine
 						// setting them to nil rather than LNil lets us invoke the golang memclr opto
@@ -2273,7 +2318,7 @@ func init() {
 						if rg.top < oldtop {
 							nilRange := rg.array[rg.top:oldtop]
 							for i := range nilRange {
-								nilRange[i] = nil
+								nilRange[i] = value{}
 							}
 						}
 					}
@@ -2298,7 +2343,7 @@ func init() {
 						for i := 0; i < n; i++ {
 							srcIdx := start + i
 							if srcIdx >= limit || srcIdx < 0 {
-								rg.array[regv+i] = LNil
+								rg.array[regv+i] = vNil
 							} else {
 								rg.array[regv+i] = rg.array[srcIdx]
 							}
@@ -2311,7 +2356,7 @@ func init() {
 						if rg.top < oldtop {
 							nilRange := rg.array[rg.top:oldtop]
 							for i := range nilRange {
-								nilRange[i] = nil
+								nilRange[i] = value{}
 							}
 						}
 					}
@@ -2332,7 +2377,7 @@ func init() {
 								}
 							}
 							for i := 0; i < n; i++ {
-								rg.array[regm+i] = LNil
+								rg.array[regm+i] = vNil
 							}
 							// values beyond top don't need to be valid LValues, so setting them to nil is fine
 							// setting them to nil rather than LNil lets us invoke the golang memclr opto
@@ -2341,7 +2386,7 @@ func init() {
 							if rg.top < oldtop {
 								nilRange := rg.array[rg.top:oldtop]
 								for i := range nilRange {
-									nilRange[i] = nil
+									nilRange[i] = value{}
 								}
 							}
 						}
@@ -2380,7 +2425,7 @@ func init() {
 									rg.resize(requiredSize)
 								}
 							}
-							rg.array[regi] = rg.alloc.LNumber2I(vali)
+							rg.array[regi] = ofNum(vali)
 							if regi >= rg.top {
 								rg.top = regi + 1
 							}
@@ -2403,7 +2448,7 @@ func init() {
 										rg.resize(requiredSize)
 									}
 								}
-								rg.array[regi] = rg.alloc.LNumber2I(vali)
+								rg.array[regi] = ofNum(vali)
 								if regi >= rg.top {
 									rg.top = regi + 1
 								}
@@ -2425,18 +2470,18 @@ func init() {
 								oldtopi := rg.top
 								rg.top = topi
 								for i := oldtopi; i < rg.top; i++ {
-									rg.array[i] = LNil
+									rg.array[i] = vNil
 								}
 								// values beyond top don't need to be valid LValues, so setting them to nil is fine
 								// setting them to nil rather than LNil lets us invoke the golang memclr opto
 								if rg.top < oldtopi {
 									nilRange := rg.array[rg.top:oldtopi]
 									for i := range nilRange {
-										nilRange[i] = nil
+										nilRange[i] = value{}
 									}
 								}
 								//for i := rg.top; i < oldtop; i++ {
-								//	rg.array[i] = LNil
+								//	rg.array[i] = vNil
 								//}
 							}
 						}
@@ -2475,7 +2520,7 @@ func init() {
 								rg.resize(requiredSize)
 							}
 						}
-						rg.array[regi] = rg.alloc.LNumber2I(vali)
+						rg.array[regi] = ofNum(vali)
 						if regi >= rg.top {
 							rg.top = regi + 1
 						}
@@ -2513,26 +2558,26 @@ func init() {
 				oldtopi := rg.top
 				rg.top = topi
 				for i := oldtopi; i < rg.top; i++ {
-					rg.array[i] = LNil
+					rg.array[i] = vNil
 				}
 				// values beyond top don't need to be valid LValues, so setting them to nil is fine
 				// setting them to nil rather than LNil lets us invoke the golang memclr opto
 				if rg.top < oldtopi {
 					nilRange := rg.array[rg.top:oldtopi]
 					for i := range nilRange {
-						nilRange[i] = nil
+						nilRange[i] = value{}
 					}
 				}
 				//for i := rg.top; i < oldtop; i++ {
-				//	rg.array[i] = LNil
+				//	rg.array[i] = vNil
 				//}
 			}
 			// this section is inlined by go-inline
-			// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+			// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 			{
 				rg := reg
 				regi := RA + 3 + 2
-				vali := reg.Get(RA + 2)
+				vali := reg.array[RA+2]
 				newSize := regi + 1
 				// this section is inlined by go-inline
 				// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
@@ -2548,11 +2593,11 @@ func init() {
 				}
 			}
 			// this section is inlined by go-inline
-			// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+			// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 			{
 				rg := reg
 				regi := RA + 3 + 1
-				vali := reg.Get(RA + 1)
+				vali := reg.array[RA+1]
 				newSize := regi + 1
 				// this section is inlined by go-inline
 				// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
@@ -2568,11 +2613,11 @@ func init() {
 				}
 			}
 			// this section is inlined by go-inline
-			// source function is 'func (rg *registry) Set(regi int, vali LValue) ' in '_state.go'
+			// source function is 'func (rg *registry) SetV(regi int, vali value) ' in '_state.go'
 			{
 				rg := reg
 				regi := RA + 3
-				vali := reg.Get(RA)
+				vali := reg.array[RA]
 				newSize := regi + 1
 				// this section is inlined by go-inline
 				// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
@@ -2604,7 +2649,7 @@ func init() {
 							rg.resize(requiredSize)
 						}
 					}
-					rg.array[regi] = vali
+					rg.array[regi] = ofLV(vali)
 					if regi >= rg.top {
 						rg.top = regi + 1
 					}
@@ -2634,7 +2679,7 @@ func init() {
 				nelem = reg.Top() - RA - 1
 			}
 			for i := 1; i <= nelem; i++ {
-				table.RawSetInt(offset+i, reg.Get(RA+i))
+				table.setIndexV(offset+i, reg.array[RA+i])
 			}
 			return 0
 		},
@@ -2689,7 +2734,7 @@ func init() {
 						rg.resize(requiredSize)
 					}
 				}
-				rg.array[regi] = vali
+				rg.array[regi] = ofLV(vali)
 				if regi >= rg.top {
 					rg.top = regi + 1
 				}
@@ -2746,7 +2791,7 @@ func init() {
 				for i := 0; i < n; i++ {
 					srcIdx := start + i
 					if srcIdx >= limit || srcIdx < 0 {
-						rg.array[regv+i] = LNil
+						rg.array[regv+i] = vNil
 					} else {
 						rg.array[regv+i] = rg.array[srcIdx]
 					}
@@ -2759,7 +2804,7 @@ func init() {
 				if rg.top < oldtop {
 					nilRange := rg.array[rg.top:oldtop]
 					for i := range nilRange {
-						nilRange[i] = nil
+						nilRange[i] = value{}
 					}
 				}
 			}
@@ -2780,6 +2825,30 @@ func opArith(L *LState, inst uint32, baseframe *callFrame) int { //OP_ADD, OP_SU
 	opcode := int(inst >> 26) //GETOPCODE
 	B := int(inst & 0x1ff)    //GETB
 	C := int(inst>>9) & 0x1ff //GETC
+	if a, b := L.rk(B), L.rk(C); a.isNum() && b.isNum() {
+		v := numberArith(L, opcode, a.num(), b.num())
+		// this section is inlined by go-inline
+		// source function is 'func (rg *registry) SetNumber(regi int, vali LNumber) ' in '_state.go'
+		{
+			rg := reg
+			regi := RA
+			vali := v
+			newSize := regi + 1
+			// this section is inlined by go-inline
+			// source function is 'func (rg *registry) checkSize(requiredSize int) ' in '_state.go'
+			{
+				requiredSize := newSize
+				if requiredSize > cap(rg.array) {
+					rg.resize(requiredSize)
+				}
+			}
+			rg.array[regi] = ofNum(vali)
+			if regi >= rg.top {
+				rg.top = regi + 1
+			}
+		}
+		return 0
+	}
 	lhs := L.rkValue(B)
 	rhs := L.rkValue(C)
 	v1, ok1 := lhs.(LNumber)
@@ -2801,7 +2870,7 @@ func opArith(L *LState, inst uint32, baseframe *callFrame) int { //OP_ADD, OP_SU
 					rg.resize(requiredSize)
 				}
 			}
-			rg.array[regi] = rg.alloc.LNumber2I(vali)
+			rg.array[regi] = ofNum(vali)
 			if regi >= rg.top {
 				rg.top = regi + 1
 			}
@@ -2823,7 +2892,7 @@ func opArith(L *LState, inst uint32, baseframe *callFrame) int { //OP_ADD, OP_SU
 					rg.resize(requiredSize)
 				}
 			}
-			rg.array[regi] = vali
+			rg.array[regi] = ofLV(vali)
 			if regi >= rg.top {
 				rg.top = regi + 1
 			}

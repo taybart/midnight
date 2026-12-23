@@ -157,35 +157,34 @@ func ipairsaux(L *LState) int {
 	}
 }
 
-func ipairsIter(tb *LTable, key LValue, alloc *allocator) (LValue, LValue, bool) {
-	n, ok := key.(LNumber)
-	if !ok {
-		return nil, nil, false
+func ipairsIter(tb *LTable, key value) (value, value, bool) {
+	if !key.isNum() {
+		return value{}, value{}, false
 	}
-	i := int(n) + 1
-	v := tb.RawGetInt(i)
-	if v == LNil {
-		return LNil, LNil, true
+	i := int(key.num()) + 1
+	if i < 1 || i > len(tb.array) || tb.array[i-1].isNil() {
+		return vNil, vNil, true
 	}
-	return alloc.LNumber2I(LNumber(i)), v, true
+	return ofNum(LNumber(i)), tb.array[i-1], true
 }
 
-func pairsIter(tb *LTable, key LValue, alloc *allocator) (LValue, LValue, bool) {
+func pairsIter(tb *LTable, key value) (value, value, bool) {
 	// the array part, like Next does it
 	i := 0
-	if n, ok := key.(LNumber); ok {
+	if key.isNum() {
+		n := key.num()
 		if i = int(n); LNumber(i) != n || i < 1 {
 			i = len(tb.array)
 		}
-	} else if key != LNil {
+	} else if !key.isNil() {
 		i = len(tb.array)
 	}
 	for ; i < len(tb.array); i++ {
-		if v := tb.array[i]; v != LNil {
-			return alloc.LNumber2I(LNumber(i + 1)), v, true
+		if v := tb.array[i]; !v.isNil() {
+			return ofNum(LNumber(i + 1)), v, true
 		}
 	}
-	k, v := tb.Next(key)
+	k, v := tb.nextV(key)
 	return k, v, true
 }
 

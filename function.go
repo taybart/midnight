@@ -40,6 +40,7 @@ type FunctionProto struct {
 	DbgUpvalues        []string
 
 	stringConstants []string
+	values          []value // Constants
 
 	// midnight: where each instruction last found its string key in a table's
 	// fields (see fieldAt). Shared by every state running the function, so they're
@@ -53,31 +54,33 @@ type Upvalue struct {
 	next   *Upvalue
 	reg    *registry
 	index  int
-	value  LValue
+	value  value
 	closed bool
 }
 
-func (uv *Upvalue) Value() LValue {
-	//if uv.IsClosed() {
+func (uv *Upvalue) Value() LValue { return uv.get().lv() }
+
+func (uv *Upvalue) get() value {
 	if uv.closed || uv.reg == nil {
 		return uv.value
 	}
-	//return uv.reg.Get(uv.index)
 	return uv.reg.array[uv.index]
 }
 
-func (uv *Upvalue) SetValue(value LValue) {
+func (uv *Upvalue) SetValue(v LValue) { uv.set(ofLV(v)) }
+
+func (uv *Upvalue) set(v value) {
 	if uv.IsClosed() {
-		uv.value = value
+		uv.value = v
 	} else {
-		uv.reg.Set(uv.index, value)
+		uv.reg.SetV(uv.index, v)
 	}
 }
 
 func (uv *Upvalue) Close() {
-	value := uv.Value()
+	v := uv.get()
 	uv.closed = true
-	uv.value = value
+	uv.value = v
 }
 
 func (uv *Upvalue) IsClosed() bool {

@@ -50,97 +50,100 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 		switch op {
 		case OP_MOVE:
 			v := reg.array[lbase+B]
-			// +inline-call reg.Set RA v
+			// +inline-call reg.SetV RA v
 			continue
 		case OP_LOADK:
-			v := proto.Constants[int(inst&0x3ffff)]
-			// +inline-call reg.Set RA v
+			v := proto.values[int(inst&0x3ffff)]
+			// +inline-call reg.SetV RA v
 			continue
 		case OP_GETUPVAL:
-			v := cf.Fn.Upvalues[B].Value()
-			// +inline-call reg.Set RA v
+			v := cf.Fn.Upvalues[B].get()
+			// +inline-call reg.SetV RA v
 			continue
 		case OP_JMP:
 			cf.Pc += int(inst&0x3ffff) - opMaxArgSbx
 			continue
 		case OP_TEST:
-			if LVAsBool(reg.array[RA]) == (C == 0) {
+			if reg.array[RA].truthy() == (C == 0) {
 				cf.Pc++
 			} else {
 				cf.Pc = followJump(proto.Code, cf.Pc)
 			}
 			continue
 		case OP_TESTSET:
-			if v := reg.array[lbase+B]; LVAsBool(v) == (C == 0) {
+			if v := reg.array[lbase+B]; v.truthy() == (C == 0) {
 				cf.Pc++
 			} else {
-				// +inline-call reg.Set RA v
+				// +inline-call reg.SetV RA v
 				cf.Pc = followJump(proto.Code, cf.Pc)
 			}
 			continue
 		case OP_GETGLOBAL:
-			if v := cf.Fn.Env.fieldAt(proto.stringConstants[int(inst&0x3ffff)], &proto.hints[pc]); v != LNil {
-				// +inline-call reg.Set RA v
+			if v := cf.Fn.Env.fieldAt(proto.stringConstants[int(inst&0x3ffff)], &proto.hints[pc]); !v.isNil() {
+				// +inline-call reg.SetV RA v
 				continue
 			}
 		case OP_GETTABLEKS:
-			if v := L.getFieldAt(reg.array[lbase+B], L.rkString(C), &proto.hints[pc]); v != nil {
-				// +inline-call reg.Set RA v
+			if v, ok := L.getFieldAt(reg.array[lbase+B], L.rkString(C), &proto.hints[pc]); ok {
+				// +inline-call reg.SetV RA v
 				continue
 			}
 		case OP_SELF:
 			self := reg.array[lbase+B]
-			if v := L.getFieldAt(self, L.rkString(C), &proto.hints[pc]); v != nil {
-				// +inline-call reg.Set RA v
-				// +inline-call reg.Set RA+1 self
+			if v, ok := L.getFieldAt(self, L.rkString(C), &proto.hints[pc]); ok {
+				// +inline-call reg.SetV RA v
+				// +inline-call reg.SetV RA+1 self
 				continue
 			}
 		case OP_SETTABLEKS:
-			if tb, ok := reg.array[RA].(*LTable); ok && tb.setFieldAt(L.rkString(B), L.rkValue(C), &proto.hints[pc]) {
+			if tb := reg.array[RA].table(); tb != nil && tb.setFieldAt(L.rkString(B), L.rk(C), &proto.hints[pc]) {
 				continue
 			}
 		case OP_GETTABLE:
-			if tb, ok := reg.array[lbase+B].(*LTable); ok {
-				if n, ok := L.rkValue(C).(LNumber); ok {
-					if i := int(n); LNumber(i) == n && i > 0 && i <= len(tb.array) {
-						if v := tb.array[i-1]; v != LNil {
-							// +inline-call reg.Set RA v
+			if tb := reg.array[lbase+B].table(); tb != nil {
+				if n := L.rk(C); n.isNum() {
+					if n, i := n.num(), int(n.num()); LNumber(i) == n && i > 0 && i <= len(tb.array) {
+						if v := tb.array[i-1]; !v.isNil() {
+							// +inline-call reg.SetV RA v
 							continue
 						}
 					}
 				}
 			}
+			v := L.getFieldV(reg.array[lbase+B], L.rk(C))
+			// +inline-call reg.SetV RA v
+			continue
 		case OP_SETTABLE:
-			if tb, ok := reg.array[RA].(*LTable); ok && !tb.readOnly && tb.Metatable == LNil {
-				if n, ok := L.rkValue(B).(LNumber); ok {
-					if i := int(n); LNumber(i) == n && i > 0 && i < MaxArrayIndex {
+			if tb := reg.array[RA].table(); tb != nil && !tb.readOnly && tb.Metatable == LNil {
+				if n := L.rk(B); n.isNum() {
+					if n, i := n.num(), int(n.num()); LNumber(i) == n && i > 0 && i < MaxArrayIndex {
 						if i <= len(tb.array) {
-							tb.array[i-1] = L.rkValue(C)
+							tb.array[i-1] = L.rk(C)
 							continue
 						}
 						if i == len(tb.array)+1 && tb.array != nil {
-							tb.array = append(tb.array, L.rkValue(C))
+							tb.array = append(tb.array, L.rk(C))
 							continue
 						}
 					}
 				}
 			}
+			L.setFieldV(reg.array[RA], L.rk(B), L.rk(C))
+			continue
 		case OP_LEN:
-			switch v := reg.array[lbase+B].(type) {
-			case *LTable:
-				if v.Metatable == LNil {
-					n := LNumber(v.Len())
-					// +inline-call reg.SetNumber RA n
-					continue
-				}
-			case LString:
-				n := LNumber(len(v))
+			if v := reg.array[lbase+B]; v.isString() {
+				n := LNumber(len(v.str()))
+				// +inline-call reg.SetNumber RA n
+				continue
+			} else if tb := v.table(); tb != nil && tb.Metatable == LNil {
+				n := LNumber(tb.Len())
 				// +inline-call reg.SetNumber RA n
 				continue
 			}
 		case OP_ADD, OP_SUB, OP_MUL, OP_DIV:
-			if v1, ok := L.rkValue(B).(LNumber); ok {
-				if v2, ok := L.rkValue(C).(LNumber); ok {
+			if v1 := L.rk(B); v1.isNum() {
+				if v2 := L.rk(C); v2.isNum() {
+					v1, v2 := v1.num(), v2.num()
 					switch op {
 					case OP_ADD:
 						v1 += v2
@@ -156,7 +159,7 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 				}
 			}
 		case OP_EQ:
-			if ret, ok := equalsFast(L.rkValue(B), L.rkValue(C)); ok {
+			if ret, ok := equalsFast(L.rk(B), L.rk(C)); ok {
 				if ret == (RA == lbase) {
 					cf.Pc++
 				} else {
@@ -165,8 +168,9 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 				continue
 			}
 		case OP_LT, OP_LE:
-			if v1, ok := L.rkValue(B).(LNumber); ok {
-				if v2, ok := L.rkValue(C).(LNumber); ok {
+			if v1 := L.rk(B); v1.isNum() {
+				if v2 := L.rk(C); v2.isNum() {
+					v1, v2 := v1.num(), v2.num()
 					ret := v1 < v2
 					if op == OP_LE {
 						ret = v1 <= v2
@@ -180,43 +184,39 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 				}
 			}
 		case OP_TFORLOOP:
-			fn, ok := reg.array[RA].(*LFunction)
-			if !ok || fn.iter == nil {
+			fn := reg.array[RA].function()
+			if fn == nil || fn.iter == nil {
 				break
 			}
-			tb, ok := reg.array[RA+1].(*LTable)
-			if !ok {
+			tb := reg.array[RA+1].table()
+			if tb == nil {
 				break
 			}
-			if k, v, ok := fn.iter(tb, reg.array[RA+2], reg.alloc); ok {
+			if k, v, ok := fn.iter(tb, reg.array[RA+2]); ok {
 				// +inline-call reg.SetTop RA+3+C
-				// +inline-call reg.Set RA+3 k
+				// +inline-call reg.SetV RA+3 k
 				if C > 1 {
-					// +inline-call reg.Set RA+4 v
+					// +inline-call reg.SetV RA+4 v
 				}
-				if k != LNil {
-					// +inline-call reg.Set RA+2 k
+				if !k.isNil() {
+					// +inline-call reg.SetV RA+2 k
 					cf.Pc += int(proto.Code[cf.Pc]&0x3ffff) - opMaxArgSbx
 				}
 				cf.Pc++
 				continue
 			}
 		case OP_FORLOOP:
-			if init, ok := reg.array[RA].(LNumber); ok {
-				limit, ok1 := reg.array[RA+1].(LNumber)
-				step, ok2 := reg.array[RA+2].(LNumber)
-				if ok1 && ok2 {
-					init += step
-					if (step > 0 && init <= limit) || (step <= 0 && init >= limit) {
-						v := reg.alloc.LNumber2I(init)
-						reg.array[RA] = v
-						// +inline-call reg.Set RA+3 v
-						cf.Pc += int(inst&0x3ffff) - opMaxArgSbx
-					} else {
-						// +inline-call reg.SetTop RA+1
-					}
-					continue
+			if v0, v1, v2 := reg.array[RA], reg.array[RA+1], reg.array[RA+2]; v0.isNum() && v1.isNum() && v2.isNum() {
+				init, limit, step := v0.num()+v2.num(), v1.num(), v2.num()
+				if (step > 0 && init <= limit) || (step <= 0 && init >= limit) {
+					v := ofNum(init)
+					reg.array[RA] = v
+					// +inline-call reg.SetV RA+3 v
+					cf.Pc += int(inst&0x3ffff) - opMaxArgSbx
+				} else {
+					// +inline-call reg.SetTop RA+1
 				}
+				continue
 			}
 		}
 		if jumpTable[op](L, inst, baseframe) == 1 {
@@ -237,21 +237,23 @@ func followJump(code []uint32, pc int) int {
 
 // equalsFast compares values that don't need a metamethod to (ok is false if
 // they might).
-func equalsFast(lhs, rhs LValue) (ret, ok bool) {
-	switch l := lhs.(type) {
-	case LNumber:
-		r, ok := rhs.(LNumber)
-		return ok && l == r, true
-	case LString:
-		r, ok := rhs.(LString)
-		return ok && l == r, true
-	case LBool, *LNilType:
-		return lhs == rhs, true
+func equalsFast(a, b value) (ret, ok bool) {
+	if a.p == nil || b.p == nil {
+		return a.p == b.p && a.num() == b.num(), true
 	}
-	if rhs == LNil {
+	if a.n != b.n {
 		return false, true
 	}
-	return false, false
+	if a.p == b.p {
+		return true, true
+	}
+	switch a.n {
+	case tabString:
+		return a.str() == b.str(), true
+	case tabBool:
+		return *(*bool)(a.p) == *(*bool)(b.p), true
+	}
+	return false, a.isNil()
 }
 
 // regv is the first target register to copy the return values to.
@@ -366,8 +368,8 @@ func init() {
 			A := int(inst>>18) & 0xff //GETA
 			RA := lbase + A
 			B := int(inst & 0x1ff) //GETB
-			v := reg.Get(lbase + B)
-			// +inline-call reg.Set RA v
+			v := reg.array[lbase+B]
+			// +inline-call reg.SetV RA v
 			return 0
 		},
 		func(L *LState, inst uint32, baseframe *callFrame) int { //OP_MOVEN
@@ -377,8 +379,8 @@ func init() {
 			A := int(inst>>18) & 0xff //GETA
 			B := int(inst & 0x1ff)    //GETB
 			C := int(inst>>9) & 0x1ff //GETC
-			v := reg.Get(lbase + B)
-			// +inline-call reg.Set lbase+A v
+			v := reg.array[lbase+B]
+			// +inline-call reg.SetV lbase+A v
 			code := cf.Fn.Proto.Code
 			pc := cf.Pc
 			for i := 0; i < C; i++ {
@@ -386,8 +388,8 @@ func init() {
 				pc++
 				A = int(inst>>18) & 0xff //GETA
 				B = int(inst & 0x1ff)    //GETB
-				v := reg.Get(lbase + B)
-				// +inline-call reg.Set lbase+A v
+				v := reg.array[lbase+B]
+				// +inline-call reg.SetV lbase+A v
 			}
 			cf.Pc = pc
 			return 0
@@ -498,7 +500,7 @@ func init() {
 			A := int(inst>>18) & 0xff //GETA
 			RA := lbase + A
 			B := int(inst & 0x1ff) //GETB
-			cf.Fn.Upvalues[B].SetValue(reg.Get(RA))
+			cf.Fn.Upvalues[B].set(reg.array[RA])
 			return 0
 		},
 		func(L *LState, inst uint32, baseframe *callFrame) int { //OP_SETTABLE
@@ -562,6 +564,11 @@ func init() {
 			A := int(inst>>18) & 0xff //GETA
 			RA := lbase + A
 			B := int(inst & 0x1ff) //GETB
+			if n := L.rk(B); n.isNum() {
+				v := -n.num()
+				// +inline-call reg.SetNumber RA v
+				return 0
+			}
 			unaryv := L.rkValue(B)
 			if nm, ok := unaryv.(LNumber); ok {
 				// +inline-call reg.Set RA -nm
@@ -591,7 +598,7 @@ func init() {
 			A := int(inst>>18) & 0xff //GETA
 			RA := lbase + A
 			B := int(inst & 0x1ff) //GETB
-			if LVIsFalse(reg.Get(lbase + B)) {
+			if !reg.array[lbase+B].truthy() {
 				// +inline-call reg.Set RA LTrue
 			} else {
 				// +inline-call reg.Set RA LFalse
@@ -932,9 +939,9 @@ func init() {
 			C := int(inst>>9) & 0x1ff //GETC
 			nret := C
 			// +inline-call reg.SetTop RA+3+2
-			// +inline-call reg.Set RA+3+2 reg.Get(RA+2)
-			// +inline-call reg.Set RA+3+1 reg.Get(RA+1)
-			// +inline-call reg.Set RA+3 reg.Get(RA)
+			// +inline-call reg.SetV RA+3+2 reg.array[RA+2]
+			// +inline-call reg.SetV RA+3+1 reg.array[RA+1]
+			// +inline-call reg.SetV RA+3 reg.array[RA]
 			L.callR(2, nret, RA+3)
 			if value := reg.Get(RA + 3); value != LNil {
 				// +inline-call reg.Set RA+2 value
@@ -963,7 +970,7 @@ func init() {
 				nelem = reg.Top() - RA - 1
 			}
 			for i := 1; i <= nelem; i++ {
-				table.RawSetInt(offset+i, reg.Get(RA+i))
+				table.setIndexV(offset+i, reg.array[RA+i])
 			}
 			return 0
 		},
@@ -1032,6 +1039,11 @@ func opArith(L *LState, inst uint32, baseframe *callFrame) int { //OP_ADD, OP_SU
 	opcode := int(inst >> 26) //GETOPCODE
 	B := int(inst & 0x1ff)    //GETB
 	C := int(inst>>9) & 0x1ff //GETC
+	if a, b := L.rk(B), L.rk(C); a.isNum() && b.isNum() {
+		v := numberArith(L, opcode, a.num(), b.num())
+		// +inline-call reg.SetNumber RA v
+		return 0
+	}
 	lhs := L.rkValue(B)
 	rhs := L.rkValue(C)
 	v1, ok1 := lhs.(LNumber)

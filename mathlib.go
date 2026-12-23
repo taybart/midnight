@@ -139,7 +139,7 @@ func mathMax(L *LState) int {
 			max = v
 		}
 	}
-	L.Push(max)
+	L.pushNumber(max)
 	return 1
 }
 
@@ -155,7 +155,7 @@ func mathMin(L *LState) int {
 			min = v
 		}
 	}
-	L.Push(min)
+	L.pushNumber(min)
 	return 1
 }
 

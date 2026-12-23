@@ -15,13 +15,13 @@ const smallKeys = 8
 // place, like in keys).
 type strField struct {
 	key   string
-	value LValue
+	value value
 }
 
 type lValueArraySorter struct {
 	L      *LState
 	Fn     *LFunction
-	Values []LValue
+	Values []value
 }
 
 func (lv lValueArraySorter) Len() int {
@@ -35,12 +35,15 @@ func (lv lValueArraySorter) Swap(i, j int) {
 func (lv lValueArraySorter) Less(i, j int) bool {
 	if lv.Fn != nil {
 		lv.L.Push(lv.Fn)
-		lv.L.Push(lv.Values[i])
-		lv.L.Push(lv.Values[j])
+		lv.L.reg.PushV(lv.Values[i])
+		lv.L.reg.PushV(lv.Values[j])
 		lv.L.Call(2, 1)
-		return LVAsBool(lv.L.reg.Pop())
+		return lv.L.reg.PopV().truthy()
 	}
-	return lessThan(lv.L, lv.Values[i], lv.Values[j])
+	if a, b := lv.Values[i], lv.Values[j]; a.p == nil && b.p == nil {
+		return a.num() < b.num()
+	}
+	return lessThan(lv.L, lv.Values[i].lv(), lv.Values[j].lv())
 }
 
 func newLTable(acap int, hcap int) *LTable {
@@ -53,7 +56,7 @@ func newLTable(acap int, hcap int) *LTable {
 	tb := &LTable{tableHash: noHash}
 	tb.Metatable = LNil
 	if acap != 0 {
-		tb.array = make([]LValue, 0, acap)
+		tb.array = make([]value, 0, acap)
 	}
 	if hcap != 0 {
 		tb.fields = make([]strField, 0, hcap)
@@ -66,13 +69,13 @@ func (tb *LTable) Len() int {
 	if tb.array == nil {
 		return 0
 	}
-	var prev LValue = LNil
+	prevNil := true
 	for i := len(tb.array) - 1; i >= 0; i-- {
 		v := tb.array[i]
-		if prev == LNil && v != LNil {
+		if prevNil && !v.isNil() {
 			return i + 1
 		}
-		prev = v
+		prevNil = v.isNil()
 	}
 	return 0
 }
@@ -84,18 +87,18 @@ func (tb *LTable) Append(value LValue) {
 		return
 	}
 	if tb.array == nil {
-		tb.array = make([]LValue, 0, defaultArrayCap)
+		tb.array = newArray()
 	}
-	if len(tb.array) == 0 || tb.array[len(tb.array)-1] != LNil {
-		tb.array = append(tb.array, value)
+	if len(tb.array) == 0 || !tb.array[len(tb.array)-1].isNil() {
+		tb.array = append(tb.array, ofLV(value))
 	} else {
 		i := len(tb.array) - 2
 		for ; i >= 0; i-- {
-			if tb.array[i] != LNil {
+			if !tb.array[i].isNil() {
 				break
 			}
 		}
-		tb.array[i+1] = value
+		tb.array[i+1] = ofLV(value)
 	}
 }
 
@@ -103,7 +106,7 @@ func (tb *LTable) Append(value LValue) {
 func (tb *LTable) Insert(i int, value LValue) {
 	tb.checkWritable() // midnight: read-only tables
 	if tb.array == nil {
-		tb.array = make([]LValue, 0, defaultArrayCap)
+		tb.array = newArray()
 	}
 	if i > len(tb.array) {
 		tb.RawSetInt(i, value)
@@ -114,9 +117,9 @@ func (tb *LTable) Insert(i int, value LValue) {
 		return
 	}
 	i -= 1
-	tb.array = append(tb.array, LNil)
+	tb.array = append(tb.array, vNil)
 	copy(tb.array[i+1:], tb.array[i:])
-	tb.array[i] = value
+	tb.array[i] = ofLV(value)
 }
 
 // MaxN returns a maximum number key that nil value does not exist before it.
@@ -125,7 +128,7 @@ func (tb *LTable) MaxN() int {
 		return 0
 	}
 	for i := len(tb.array) - 1; i >= 0; i-- {
-		if tb.array[i] != LNil {
+		if !tb.array[i].isNil() {
 			return i + 1
 		}
 	}
@@ -148,12 +151,12 @@ func (tb *LTable) Remove(pos int) LValue {
 	case i >= larray:
 		// nothing to do
 	case i == larray-1 || i < 0:
-		oldval = tb.array[larray-1]
+		oldval = tb.array[larray-1].lv()
 		tb.array = tb.array[:larray-1]
 	default:
-		oldval = tb.array[i]
+		oldval = tb.array[i].lv()
 		copy(tb.array[i:], tb.array[i+1:])
-		tb.array[larray-1] = nil
+		tb.array[larray-1] = value{}
 		tb.array = tb.array[:larray-1]
 	}
 	return oldval
@@ -168,20 +171,20 @@ func (tb *LTable) RawSet(key LValue, value LValue) {
 	case LNumber:
 		if isArrayKey(v) {
 			if tb.array == nil {
-				tb.array = make([]LValue, 0, defaultArrayCap)
+				tb.array = newArray()
 			}
 			index := int(v) - 1
 			alen := len(tb.array)
 			switch {
 			case index == alen:
-				tb.array = append(tb.array, value)
+				tb.array = append(tb.array, ofLV(value))
 			case index > alen:
 				for i := 0; i < (index - alen); i++ {
-					tb.array = append(tb.array, LNil)
+					tb.array = append(tb.array, vNil)
 				}
-				tb.array = append(tb.array, value)
+				tb.array = append(tb.array, ofLV(value))
 			case index < alen:
-				tb.array[index] = value
+				tb.array[index] = ofLV(value)
 			}
 			return
 		}
@@ -201,20 +204,20 @@ func (tb *LTable) RawSetInt(key int, value LValue) {
 		return
 	}
 	if tb.array == nil {
-		tb.array = make([]LValue, 0, defaultArrayCap)
+		tb.array = newArray()
 	}
 	index := key - 1
 	alen := len(tb.array)
 	switch {
 	case index == alen:
-		tb.array = append(tb.array, value)
+		tb.array = append(tb.array, ofLV(value))
 	case index > alen:
 		for i := 0; i < (index - alen); i++ {
-			tb.array = append(tb.array, LNil)
+			tb.array = append(tb.array, vNil)
 		}
-		tb.array = append(tb.array, value)
+		tb.array = append(tb.array, ofLV(value))
 	case index < alen:
-		tb.array[index] = value
+		tb.array[index] = ofLV(value)
 	}
 }
 
@@ -222,9 +225,9 @@ func (tb *LTable) RawSetInt(key int, value LValue) {
 func (tb *LTable) RawSetString(key string, value LValue) {
 	tb.checkWritable() // midnight: read-only tables
 	if i := tb.findField(key); i >= 0 {
-		tb.fields[i].value = value
+		tb.fields[i].value = ofLV(value)
 	} else if value != LNil {
-		tb.addField(key, value)
+		tb.addField(key, ofLV(value))
 	}
 }
 
@@ -245,7 +248,7 @@ func (tb *LTable) findField(key string) int {
 }
 
 // addField adds a string key that isn't in fields.
-func (tb *LTable) addField(key string, value LValue) {
+func (tb *LTable) addField(key string, value value) {
 	i := len(tb.fields)
 	tb.fields = append(tb.fields, strField{key, value})
 	if tb.stridx != nil {
@@ -364,7 +367,7 @@ func (tb *LTable) RawGet(key LValue) LValue {
 			if index >= len(tb.array) {
 				return LNil
 			}
-			return tb.array[index]
+			return tb.array[index].lv()
 		}
 	case LString:
 		return tb.RawGetString(string(v))
@@ -387,7 +390,7 @@ func (tb *LTable) RawGetInt(key int) LValue {
 	if index >= len(tb.array) || index < 0 {
 		return LNil
 	}
-	return tb.array[index]
+	return tb.array[index].lv()
 }
 
 // RawGet returns an LValue associated with a given key without __index metamethod.
@@ -407,7 +410,7 @@ func (tb *LTable) RawGetH(key LValue) LValue {
 // RawGetString returns an LValue associated with a given key without __index metamethod.
 func (tb *LTable) RawGetString(key string) LValue {
 	if i := tb.findField(key); i >= 0 {
-		return tb.fields[i].value
+		return tb.fields[i].value.lv()
 	}
 	return LNil
 }
@@ -416,15 +419,15 @@ func (tb *LTable) RawGetString(key string) LValue {
 func (tb *LTable) ForEach(cb func(LValue, LValue)) {
 	if tb.array != nil {
 		for i, v := range tb.array {
-			if v != LNil {
-				cb(LNumber(i+1), v)
+			if !v.isNil() {
+				cb(LNumber(i+1), v.lv())
 			}
 		}
 	}
 	// (by index: cb may change the table)
 	for i := 0; i < len(tb.fields); i++ {
-		if f := tb.fields[i]; f.value != LNil {
-			cb(LString(f.key), f.value)
+		if f := tb.fields[i]; !f.value.isNil() {
+			cb(LString(f.key), f.value.lv())
 		}
 	}
 	if tb.dict != nil {
@@ -449,8 +452,8 @@ func (tb *LTable) Next(key LValue) (LValue, LValue) {
 			index := int(kv)
 			if tb.array != nil {
 				for ; index < len(tb.array); index++ {
-					if v := tb.array[index]; v != LNil {
-						return LNumber(index + 1), v
+					if v := tb.array[index]; !v.isNil() {
+						return LNumber(index + 1), v.lv()
 					}
 				}
 			}

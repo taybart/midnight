@@ -145,7 +145,7 @@ func (nm LNumber) Format(f fmt.State, c rune) {
 type LTable struct {
 	Metatable LValue
 
-	array  []LValue
+	array  []value
 	fields []strField // midnight: the string keys, in the order they were added
 
 	// midnight: what only some tables need, to keep the rest small. It's never
@@ -187,7 +187,7 @@ type LFunction struct {
 
 	// midnight: for the iterators of pairs and ipairs, the same step without a
 	// call (ok is false if it takes one)
-	iter func(tb *LTable, key LValue, alloc *allocator) (k, v LValue, ok bool)
+	iter func(tb *LTable, key value) (k, v value, ok bool)
 }
 type LGFunction func(*LState) int
 

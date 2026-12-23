@@ -29,46 +29,48 @@ func (tb *LTable) fieldIndexAt(key string, hint *uint32) int {
 }
 
 // fieldAt is RawGetString, trying the hint first.
-func (tb *LTable) fieldAt(key string, hint *uint32) LValue {
+func (tb *LTable) fieldAt(key string, hint *uint32) value {
 	if i := tb.fieldIndexAt(key, hint); i >= 0 {
 		return tb.fields[i].value
 	}
-	return LNil
+	return vNil
 }
 
-// getFieldAt is getFieldString, trying the hint first. It returns nil (not
-// LNil) if it needs an __index function or an error: getFieldString does those.
-func (ls *LState) getFieldAt(obj LValue, key string, hint *uint32) LValue {
+// getFieldAt is getFieldString, trying the hint first. ok is false if it needs an
+// __index function or an error: getFieldString does those.
+func (ls *LState) getFieldAt(obj value, key string, hint *uint32) (v value, ok bool) {
 	for i := 0; i < MaxTableGetLoop; i++ {
-		tb, ok := obj.(*LTable)
-		if !ok {
-			return nil
+		tb := obj.table()
+		if tb == nil {
+			return value{}, false
 		}
-		if v := tb.fieldAt(key, hint); v != LNil {
-			return v
+		if v := tb.fieldAt(key, hint); !v.isNil() {
+			return v, true
 		}
 		if tb.Metatable == LNil {
-			return LNil
+			return vNil, true
 		}
 		mt, ok := tb.Metatable.(*LTable)
 		if !ok {
-			return LNil
+			return vNil, true
 		}
-		if obj = mt.RawGetString("__index"); obj == LNil {
-			return LNil
+		j := mt.findField("__index")
+		if j < 0 || mt.fields[j].value.isNil() {
+			return vNil, true
 		}
+		obj = mt.fields[j].value
 	}
-	return nil
+	return value{}, false
 }
 
 // setFieldAt sets a string key if it can be done without a metamethod, trying
 // the hint first. It returns whether it did.
-func (tb *LTable) setFieldAt(key string, value LValue, hint *uint32) bool {
+func (tb *LTable) setFieldAt(key string, value value, hint *uint32) bool {
 	if tb.readOnly {
 		return false
 	}
 	if i := tb.fieldIndexAt(key, hint); i >= 0 {
-		if tb.fields[i].value == LNil && tb.Metatable != LNil {
+		if tb.Metatable != LNil && tb.fields[i].value.isNil() {
 			return false
 		}
 		tb.fields[i].value = value
@@ -77,7 +79,7 @@ func (tb *LTable) setFieldAt(key string, value LValue, hint *uint32) bool {
 	if tb.Metatable != LNil {
 		return false
 	}
-	if value != LNil {
+	if !value.isNil() {
 		tb.addField(key, value)
 	}
 	return true

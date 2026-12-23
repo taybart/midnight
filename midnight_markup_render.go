@@ -32,17 +32,17 @@ func markupHNew(L *LState) int {
 		// them, and they're only used together)
 		el := &struct {
 			node, children LTable
-			items          [3]LValue
+			items          [3]value
 		}{}
 		children := &el.children
 		children.Metatable, children.tableHash = LNil, noHash
 		if n > 0 {
-			children.array = make([]LValue, n)
+			children.array = make([]value, n)
 			for i := range children.array {
 				if v := L.Get(i + 3); v != LNil {
-					children.array[i] = v
+					children.array[i] = ofLV(v)
 				} else {
-					children.array[i] = LFalse
+					children.array[i] = vFalse
 				}
 			}
 		}
@@ -69,13 +69,13 @@ func markupHNew(L *LState) int {
 		if LVIsFalse(props) {
 			props = L.NewTable()
 		}
-		el.items[0], el.items[1] = tag, props
+		el.items[0], el.items[1] = ofLV(tag), ofLV(props)
 		el.node.Metatable, el.node.tableHash = node, noHash
 		if callable {
 			L.SetField(props, "children", children)
 			el.node.array = el.items[:2:2]
 		} else {
-			el.items[2] = children
+			el.items[2] = ofTable(children)
 			el.node.array = el.items[:]
 		}
 		L.Push(&el.node)
@@ -248,13 +248,13 @@ func (m *markupRender) element(node *LTable, step, mark string) LValue {
 	var small [16]strField
 	attrs := small[:0]
 	for _, f := range props.fields {
-		if f.key == "define:vars" && f.value != LNil {
+		if f.key == "define:vars" && !f.value.isNil() {
 			return LFalse
 		}
-		if f.key == "key" || f.key == "children" || f.value == LNil || f.value == LFalse {
+		if f.key == "key" || f.key == "children" || !f.value.truthy() {
 			continue
 		}
-		switch v := f.value.(type) {
+		switch v := f.value.lv().(type) {
 		case LString, LNumber, LBool, *LFunction:
 		case *LTable:
 			if v.Metatable != LNil {
@@ -276,7 +276,7 @@ func (m *markupRender) element(node *LTable, step, mark string) LValue {
 		done = LNumber(m.buf.Len())
 	}
 	for _, f := range attrs {
-		m.attr(f.key, f.value)
+		m.attr(f.key, f.value.lv())
 	}
 	m.b = append(m.b, '>')
 	if void {
@@ -337,7 +337,7 @@ func (m *markupRender) style(style *LTable) string {
 		}
 		b.WriteString(f.key)
 		b.WriteString(": ")
-		b.WriteString(m.L.ToStringMeta(f.value).String())
+		b.WriteString(m.L.ToStringMeta(f.value.lv()).String())
 	}
 	return b.String()
 }
@@ -355,7 +355,7 @@ func (m *markupRender) class(parts []string, v LValue) []string {
 			parts = m.class(parts, v.RawGetInt(i))
 		}
 		for _, f := range sortedFields(v) {
-			if f.value != LFalse {
+			if f.value.p == nil || f.value.truthy() {
 				parts = append(parts, f.key)
 			}
 		}
@@ -371,7 +371,7 @@ func sortFields(fields []strField) {
 func sortedFields(tb *LTable) []strField {
 	fields := make([]strField, 0, len(tb.fields))
 	for _, f := range tb.fields {
-		if f.value != LNil {
+		if !f.value.isNil() {
 			fields = append(fields, f)
 		}
 	}

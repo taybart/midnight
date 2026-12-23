@@ -692,8 +692,24 @@ func compileStmt(context *funcContext, stmt ast.Stmt, isLastStmt bool) { // {{{
 	}
 } // }}}
 
+// assignsLocal returns whether a statement with several variables or values
+// assigns a plain variable. midnight: the rest of the statement may use that
+// variable, and needs its old value (ex. `a, b = b, a`), so everything is worked
+// out in new registers first, and assigned after.
+func assignsLocal(stmt *ast.AssignStmt) bool {
+	if len(stmt.Lhs) > 1 || len(stmt.Rhs) > 1 {
+		for _, lhs := range stmt.Lhs {
+			if _, ok := lhs.(*ast.IdentExpr); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func compileAssignStmtLeft(context *funcContext, stmt *ast.AssignStmt) (int, []*assigncontext) { // {{{
 	reg := context.RegTop()
+	copies := assignsLocal(stmt)
 	acs := make([]*assigncontext, 0, len(stmt.Lhs))
 	for _, lhs := range stmt.Lhs {
 		switch st := lhs.(type) {
@@ -707,11 +723,19 @@ func compileAssignStmtLeft(context *funcContext, stmt *ast.AssignStmt) (int, []*
 				context.Upvalues.RegisterUnique(st.Value)
 			case ecLocal:
 				ec.reg = context.FindLocalVar(st.Value)
+				if copies {
+					ec = ecnone(0)
+				}
 			}
 			acs = append(acs, &assigncontext{ec, 0, 0, false, false})
 		case *ast.AttrGetExpr:
 			ac := &assigncontext{&expcontext{ecTable, regNotDefined, 0}, 0, 0, false, false}
-			compileExprWithKMVPropagation(context, st.Object, &reg, &ac.ec.reg)
+			if copies {
+				ac.ec.reg = reg
+				reg += compileExpr(context, reg, st.Object, ecnone(0))
+			} else {
+				compileExprWithKMVPropagation(context, st.Object, &reg, &ac.ec.reg)
+			}
 			ac.keyrk = reg
 			reg += compileExpr(context, reg, st.Key, ecnone(0))
 			if _, ok := st.Key.(*ast.StringExpr); ok {
@@ -730,6 +754,7 @@ func compileAssignStmtRight(context *funcContext, stmt *ast.AssignStmt, reg int,
 	lennames := len(stmt.Lhs)
 	lenexprs := len(stmt.Rhs)
 	namesassigned := 0
+	copies := assignsLocal(stmt)
 
 	for namesassigned < lennames {
 		ac := acs[namesassigned]
@@ -760,7 +785,7 @@ func compileAssignStmtRight(context *funcContext, stmt *ast.AssignStmt, reg int,
 		idx := reg
 		reginc := compileExpr(context, reg, expr, ec)
 		if ec.ctype == ecTable {
-			if _, ok := expr.(*ast.LogicalOpExpr); !ok {
+			if _, ok := expr.(*ast.LogicalOpExpr); !ok && !copies {
 				context.Code.PropagateKMV(context.RegTop(), &ac.valuerk, &reg, reginc)
 			} else {
 				ac.valuerk = idx
@@ -795,7 +820,7 @@ func compileAssignStmt(context *funcContext, stmt *ast.AssignStmt) { // {{{
 	for i := lennames - 1; i >= 0; i-- {
 		ex := stmt.Lhs[i]
 		switch acs[i].ec.ctype {
-		case ecLocal:
+		case ecLocal, ecNone: // (ecNone: a local, see assignsLocal)
 			if acs[i].needmove {
 				code.AddABC(OP_MOVE, context.FindLocalVar(ex.(*ast.IdentExpr).Value), reg, 0, sline(ex))
 				reg -= 1
@@ -1345,6 +1370,7 @@ func compileFunctionExpr(context *funcContext, funcexpr *ast.FunctionExpr, ec *e
 	context.Proto.DbgUpvalues = context.Upvalues.Names()
 	context.Proto.NumUpvalues = uint8(len(context.Proto.DbgUpvalues))
 	for _, clv := range context.Proto.Constants {
+		context.Proto.values = append(context.Proto.values, ofLV(clv))
 		sv := ""
 		if slv, ok := clv.(LString); ok {
 			sv = string(slv)
