@@ -53,6 +53,54 @@ eq(a + 1, 'add', '__add') eq(a == b, true, '__eq') eq(a < b, true, '__lt') eq(a 
 eq(a == nil, false, 'nil') eq(1 == '1', false, 'types') eq(0/0 == 0/0, false, 'nan') eq('a' < 'b', true, 'strings')
 eq(pcall(function() return 1 < 'a' end), false, 'number < string')
 
+-- comparisons and tests jump on their own, forward, back, or nowhere
+local function branch(a, b)
+  local out = {}
+  if a == b then out[#out + 1] = '==' elseif a < b then out[#out + 1] = '<' else out[#out + 1] = '>' end
+  if a ~= b then out[#out + 1] = '~=' end
+  if a <= b and not (a == 2) or b == 9 then out[#out + 1] = 'mixed' end
+  if a == b then end
+  if a then else out[#out + 1] = 'never' end
+  return table.concat(out, ' ')
+end
+eq(branch(1, 1), '== mixed', 'branch 1 1') eq(branch(1, 2), '< ~= mixed', 'branch 1 2')
+eq(branch(2, 1), '> ~=', 'branch 2 1') eq(branch(2, 9), '< ~= mixed', 'branch 2 9')
+local i, sum = 0, 0
+while i < 10 do
+  i = i + 1
+  if i == 8 then break end
+  repeat sum = sum + 1 until sum % 3 == 0 or sum > 15
+end
+eq(i, 8, 'while') eq(sum, 17, 'repeat')
+local function pick(a, b, c) local x = a and b or c return x, a or b, a and b, not a end
+local function picks(...) local r = { pick(...) } return tostring(r[1]) .. tostring(r[2]) .. tostring(r[3]) .. tostring(r[4]) end
+eq(picks(1, 2, 3), '212false', 'and/or') eq(picks(nil, 2, 3), '32niltrue', 'and/or nil')
+eq(picks(false, 2, 3), '32falsetrue', 'and/or false') eq(picks(1, false, 3), '31falsefalse', 'and/or, b false')
+eq((a == b) and (a < b) and not (a <= b), true, 'metamethods')
+
+-- lengths, and writes to lists
+local function put(t, k, v) t[k] = v end
+local function len(v) return #v end
+local list = {}
+for i = 1, 100 do list[#list + 1] = i * 2 end
+eq(#list, 100, 'append') eq(list[1], 2, 'append') eq(list[100], 200, 'append')
+put(list, 50, 'x') eq(list[50], 'x', 'write in a list') eq(len(list), 100, 'write in a list')
+put(list, 100, nil) eq(len(list), 99, 'delete the last') put(list, 100, 1) eq(len(list), 100, 'put it back')
+list[#list + 1] = nil eq(len(list), 100, 'append nil') list[#list + 1] = 'y' eq(list[101], 'y', 'append after nil')
+local odd = { 1 }
+put(odd, 0, 'zero') put(odd, -1, 'minus') put(odd, 1.5, 'half') put(odd, 4, 'gap') put(odd, '2', 'string')
+eq(odd[0] .. odd[-1] .. odd[1.5] .. odd[4] .. odd['2'], 'zerominushalfgapstring', 'keys not next in a list')
+eq(odd[2], nil, 'gap') eq(odd[3], nil, 'gap') put(odd, 2, 'two') eq(odd[2], 'two', 'fill the gap')
+eq(pcall(put, odd, nil, 1), false, 'nil key') eq(pcall(put, odd, 0/0, 1), false, 'nan key')
+eq(pcall(put, nil, 1, 1), false, 'write to nil') eq(pcall(put, table.freeze({ 1 }), 1, 2), false, 'write to a frozen list')
+eq(pcall(put, table.freeze({ 1 }), 2, 2), false, 'append to a frozen list')
+local wrote = {}
+local watched = setmetatable({ 1 }, { __newindex = function(_, k, v) wrote[#wrote + 1] = k .. v end, __len = function() return 7 end })
+put(watched, 1, 'a') put(watched, 2, 'b') eq(watched[1], 'a', 'no __newindex') eq(rawget(watched, 2), nil, '__newindex')
+eq(table.concat(wrote), '2b', '__newindex') eq(len(watched), 7, '__len')
+eq(len('héy'), 4, 'string length') eq(len(''), 0, 'string length') eq(len({}), 0, 'empty')
+eq(pcall(len, 5), false, 'length of a number') eq(pcall(len, nil), false, 'length of nil')
+
 -- pairs and ipairs
 local t, seen = { 1, 2, nil, 4, a = 'x', [true] = 'y', b = 'z', [2.5] = 'w' }, {}
 for k, v in pairs(t) do seen[#seen + 1] = tostring(k) .. tostring(v) end

@@ -66,6 +66,16 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 		case OP_TEST:
 			if LVAsBool(reg.array[RA]) == (C == 0) {
 				cf.Pc++
+			} else {
+				cf.Pc = followJump(proto.Code, cf.Pc)
+			}
+			continue
+		case OP_TESTSET:
+			if v := reg.array[lbase+B]; LVAsBool(v) == (C == 0) {
+				cf.Pc++
+			} else {
+				// +inline-call reg.Set RA v
+				cf.Pc = followJump(proto.Code, cf.Pc)
 			}
 			continue
 		case OP_GETGLOBAL:
@@ -100,6 +110,34 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 					}
 				}
 			}
+		case OP_SETTABLE:
+			if tb, ok := reg.array[RA].(*LTable); ok && !tb.readOnly && tb.Metatable == LNil {
+				if n, ok := L.rkValue(B).(LNumber); ok {
+					if i := int(n); LNumber(i) == n && i > 0 && i < MaxArrayIndex {
+						if i <= len(tb.array) {
+							tb.array[i-1] = L.rkValue(C)
+							continue
+						}
+						if i == len(tb.array)+1 && tb.array != nil {
+							tb.array = append(tb.array, L.rkValue(C))
+							continue
+						}
+					}
+				}
+			}
+		case OP_LEN:
+			switch v := reg.array[lbase+B].(type) {
+			case *LTable:
+				if v.Metatable == LNil {
+					n := LNumber(v.Len())
+					// +inline-call reg.SetNumber RA n
+					continue
+				}
+			case LString:
+				n := LNumber(len(v))
+				// +inline-call reg.SetNumber RA n
+				continue
+			}
 		case OP_ADD, OP_SUB, OP_MUL, OP_DIV:
 			if v1, ok := L.rkValue(B).(LNumber); ok {
 				if v2, ok := L.rkValue(C).(LNumber); ok {
@@ -121,6 +159,8 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 			if ret, ok := equalsFast(L.rkValue(B), L.rkValue(C)); ok {
 				if ret == (RA == lbase) {
 					cf.Pc++
+				} else {
+					cf.Pc = followJump(proto.Code, cf.Pc)
 				}
 				continue
 			}
@@ -133,6 +173,8 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 					}
 					if ret == (RA == lbase) {
 						cf.Pc++
+					} else {
+						cf.Pc = followJump(proto.Code, cf.Pc)
 					}
 					continue
 				}
@@ -181,6 +223,16 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 			return
 		}
 	}
+}
+
+// followJump returns where the code continues from pc if there's a jump there, or
+// pc. Comparisons and tests always have one after them (or a nop, if it doesn't go
+// anywhere), so they take it right away instead of as an instruction of its own.
+func followJump(code []uint32, pc int) int {
+	if inst := code[pc]; int(inst>>26) == OP_JMP {
+		return pc + 1 + int(inst&0x3ffff) - opMaxArgSbx
+	}
+	return pc
 }
 
 // equalsFast compares values that don't need a metamethod to (ok is false if
