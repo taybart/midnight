@@ -154,3 +154,49 @@ func TestMarkupRenderersMatch(t *testing.T) {
 		t.Error("the pages don't cover enough")
 	}
 }
+
+// A component can catch the error of a render in it.
+func TestMarkupCaughtRender(t *testing.T) {
+	L := NewState()
+	defer L.Close()
+	err := L.DoMidnightString(`
+local { state, render, mount, document, dispatch } = require('midnight.markup')
+local Bad = () -> error('bad')
+local App = () -> {
+  local s = state({ n = 0 })
+  local ok = pcall(render, <p>lost<Bad/></p>)
+  return <main><button onclick={() -> { s.n += 1 }}>{s.n}</button>{() -> { pcall(render, <p>lost<Bad/></p>) return 'x' }}{tostring(ok)}</main>
+}
+local html = document(mount(() -> <App/>, { morph = false }))
+local id = html:match("midnight%.rpc%('(.-)'")
+return html:match('<main.-</main>') .. '\n' .. dispatch(id, {}).body`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := L.Get(-1).String()
+	for _, want := range []string{`>0</button>xfalse</main>`, `<template data-midnight-target=`, `>1</button>xfalse</main></template>`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "lost") {
+		t.Errorf("has html of a render that failed:\n%s", got)
+	}
+}
+
+// h's errors say where the element is, w/ or w/o Go.
+func TestMarkupHErrors(t *testing.T) {
+	for source, want := range map[string]string{
+		"local h = require('midnight.markup').h\nlocal x = <Missing/>\nreturn x":                            ":2: markup: component is nil",
+		"local h = require('midnight.markup').h\nlocal x = h(1, nil)\nreturn x":                             ":2: markup: invalid element type (number)",
+		"local h = require('midnight.markup').h\nlocal x = h({}, nil)\nreturn x":                            ":2: markup: invalid element type (table)",
+		"local h = require('midnight.markup').h\nlocal x = h(setmetatable({}, { __index = {} }))\nreturn x": ":2: markup: invalid element type (table)",
+	} {
+		L := NewState()
+		err := L.DoMidnightString(source)
+		L.Close()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s\ngot %v, want %s", source, err, want)
+		}
+	}
+}

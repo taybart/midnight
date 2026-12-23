@@ -107,6 +107,7 @@ func markupNative(L *LState) LValue {
 	native := L.NewTable()
 	native.RawSetString("join", L.NewFunction(markupJoin))
 	native.RawSetString("shell", L.NewFunction(markupShell))
+	native.RawSetString("h", L.NewFunction(markupHNew))
 	native.RawSetString("renderer", L.NewFunction(markupRendererNew))
 	return native
 }
@@ -119,6 +120,7 @@ func markupJoin(L *LState) int {
 	buf := L.CheckTable(1)
 	skip, _ := L.Get(2).(*LTable)
 	var b strings.Builder
+	b.Grow(joinedLen(buf))
 	joinInto(&b, buf, skip)
 	L.Push(LString(b.String()))
 	return 1
@@ -147,6 +149,21 @@ func markupShell(L *LState) int {
 	}
 	L.Push(LString(b.String()))
 	return 1
+}
+
+// joinedLen is how long a buffer is joined, w/ all of its attributes.
+func joinedLen(buf *LTable) int {
+	size := 0
+	n := buf.Len()
+	for i := 1; i <= n; i++ {
+		switch part := buf.RawGetInt(i).(type) {
+		case LString:
+			size += len(part)
+		case *LTable:
+			size += joinedLen(part)
+		}
+	}
+	return size
 }
 
 func joinInto(b *strings.Builder, buf, skip *LTable) {

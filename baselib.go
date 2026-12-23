@@ -87,6 +87,11 @@ func baseDoFile(L *LState) int {
 func baseError(L *LState) int {
 	obj := L.CheckAny(1)
 	level := L.OptInt(2, 1)
+	if level > 0 {
+		// midnight: level 1 is the function that called error, 2 is its caller
+		// (w/o this, they're both the function that called error)
+		level++
+	}
 	L.Error(obj, level)
 	return 0
 }

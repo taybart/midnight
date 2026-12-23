@@ -145,16 +145,34 @@ func (nm LNumber) Format(f fmt.State, c rune) {
 type LTable struct {
 	Metatable LValue
 
-	array   []LValue
-	dict    map[LValue]LValue
-	fields  []strField       // midnight: the string keys, in the order they were added
-	stridx  map[string]int32 // midnight: their index in fields, once there are more than smallKeys
-	ordered bool             // midnight: whether keys has been filled in, see orderKeys
-	keys    []LValue
-	k2i     map[LValue]int
+	array  []LValue
+	fields []strField // midnight: the string keys, in the order they were added
 
-	// midnight: set by Freeze, see midnight_readonly.go
-	readOnly bool
+	// midnight: what only some tables need, to keep the rest small. It's never
+	// nil (noHash until it's needed): read its fields as the table's, and set them
+	// w/ hash().
+	*tableHash
+
+	ordered  bool // midnight: whether keys has been filled in, see orderKeys
+	readOnly bool // midnight: set by Freeze, see midnight_readonly.go
+}
+
+type tableHash struct {
+	dict   map[LValue]LValue // keys that aren't strings (or in the array)
+	stridx map[string]int32  // string keys' index in fields, once there are more than smallKeys
+	keys   []LValue
+	k2i    map[LValue]int
+}
+
+// noHash is the tableHash of tables w/o one. It's shared, and never changed.
+var noHash = &tableHash{}
+
+// hash returns the table's own tableHash, to change it.
+func (tb *LTable) hash() *tableHash {
+	if tb.tableHash == noHash {
+		tb.tableHash = &tableHash{}
+	}
+	return tb.tableHash
 }
 
 func (tb *LTable) String() string   { return fmt.Sprintf("table: %p", tb) }

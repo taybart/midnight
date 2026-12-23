@@ -15,6 +15,14 @@ local json = require('midnight.markup.json')
 local css = require('midnight.markup.css')
 local client = require('midnight.markup.client')
 
+-- Go helpers midnight passes when it loads this module (w/ plain `require`,
+-- `...` is the module name, and lua versions are used instead).
+local native = type((...)) == 'table' and (...) or {}
+
+if native.h then
+  node.h = native.h(node.Node)
+end
+
 local Node, Raw, Json = node.Node, node.Raw, json.Json
 local escape, sorted_keys, js_string = node.escape, node.sorted_keys, node.js_string
 local style_value, class_value = node.style_value, node.class_value
@@ -29,10 +37,6 @@ local M = {
   object = json.object, Data = json.Data,
   css = css.css, styles = css.styles,
 }
-
--- Go helpers midnight passes when it loads this module (w/ plain `require`,
--- `...` is the module name, and lua versions are used instead).
-local native = type((...)) == 'table' and (...) or {}
 
 local VOID = {
   area = true, base = true, br = true, col = true, embed = true, hr = true,
@@ -105,6 +109,7 @@ end
 -- render.
 local libs, lib_seen = {}, {} -- element libraries used in the current render (see `elements`)
 local current -- the frame of the component being called (see `state`)
+local dispatching = false -- whether the page is rendered by `dispatch`
 -- Whether the render is of a mounted page, which keeps track of what each
 -- component rendered (others are only html).
 local tracked = false
@@ -359,8 +364,7 @@ local function render_component(buf, node, raw_text, path, owners)
   local own = {}
   render_to(own, result, raw_text, id, ids)
 
-  entry.own = own
-  entry.shell = shell(own, frame.children or NO_CHILDREN)
+  entry.own, entry.children = own, frame.children
   frame = parent_frame
 
   buf[#buf + 1] = own
@@ -440,8 +444,18 @@ function M.render(node)
         P.instances[id] = nil
       end
     end
-    P.last_render = was_tracked and
-      { instances = rendered, shell = shell(buf, root_frame.children or NO_CHILDREN) } or nil
+    -- (only `dispatch` compares renders, and only pages w/ actions have one)
+    if was_tracked and (dispatching or next(P.actions) ~= nil) then
+      for _, entry in pairs(rendered) do
+        -- (one that failed, in a nested render that was caught, has no html)
+        if entry.own then
+          entry.shell = shell(entry.own, entry.children or NO_CHILDREN)
+        end
+      end
+      P.last_render = { instances = rendered, shell = shell(buf, root_frame.children or NO_CHILDREN) }
+    else
+      P.last_render = nil
+    end
   end
   return html
 end
@@ -586,11 +600,10 @@ end
 -- A component's html is only needed to send what changed in a response,
 -- comparing renders only needs their shells. So once a response is made, its
 -- buffer is dropped.
-local dispatching = false
 local function forget_html()
   if P.last_render then
     for _, entry in pairs(P.last_render.instances) do
-      entry.own = nil
+      entry.own, entry.children = nil, nil
     end
   end
 end
@@ -739,27 +752,25 @@ function M.document(node)
     return with_page(new_page(), false, M.document, node)
   end
   local html = M.render(node)
-  local styles = M.styles() .. M.scripts()
+  -- where the styles go
+  local styles, styles_at = M.styles() .. M.scripts(), 1
   if styles ~= '' then
-    local head_end = html:find('</head>', 1, true)
     local _, html_start = html:find('^%s*<html[^>]*>')
-    if head_end then
-      html = html:sub(1, head_end - 1) .. styles .. html:sub(head_end)
-    elseif html_start then -- <html> w/o a <head>
-      html = html:sub(1, html_start) .. '<head>' .. styles .. '</head>' .. html:sub(html_start + 1)
-    else
-      html = styles .. html
+    styles_at = html:find('</head>', 1, true)
+    if not styles_at and html_start then -- <html> w/o a <head>
+      styles, styles_at = '<head>' .. styles .. '</head>', html_start + 1
     end
+    styles_at = styles_at or 1
   end
-  html = '<!DOCTYPE html>' .. html
   if P.mounted then
     P.sent_sheets = #sheets
     if not dispatching then
       forget_html()
     end
   end
+  -- (pages can be big: they're put together once)
   if not M.is_interactive() then
-    return html
+    return table.concat({ '<!DOCTYPE html>', html:sub(1, styles_at - 1), styles, html:sub(styles_at) })
   end
 
   local headers = {}
@@ -774,11 +785,15 @@ function M.document(node)
   elseif P.mounted.morph then
     script = '<script>' .. P.mounted.morph.inline .. '</script>' .. script
   end
-  local body_end = last_index(html, '</body>') or last_index(html, '</html>')
-  if body_end then
-    return html:sub(1, body_end - 1) .. script .. html:sub(body_end)
+  local script_at = last_index(html, '</body>') or last_index(html, '</html>') or #html + 1
+  local first, first_at, second, second_at = styles, styles_at, script, script_at
+  if script_at < styles_at then
+    first, first_at, second, second_at = script, script_at, styles, styles_at
   end
-  return html .. script
+  return table.concat({
+    '<!DOCTYPE html>', html:sub(1, first_at - 1), first,
+    html:sub(first_at, second_at - 1), second, html:sub(second_at),
+  })
 end
 
 Node.__tostring = M.render

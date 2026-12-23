@@ -50,7 +50,7 @@ func newLTable(acap int, hcap int) *LTable {
 	if hcap < 0 {
 		hcap = 0
 	}
-	tb := &LTable{}
+	tb := &LTable{tableHash: noHash}
 	tb.Metatable = LNil
 	if acap != 0 {
 		tb.array = make([]LValue, 0, acap)
@@ -251,7 +251,7 @@ func (tb *LTable) addField(key string, value LValue) {
 	if tb.stridx != nil {
 		tb.stridx[key] = int32(i)
 	} else if i >= smallKeys {
-		tb.stridx = make(map[string]int32, cap(tb.fields))
+		tb.hash().stridx = make(map[string]int32, cap(tb.fields))
 		for i := range tb.fields {
 			tb.stridx[tb.fields[i].key] = int32(i)
 		}
@@ -271,7 +271,7 @@ func (tb *LTable) orderKeys() {
 	}
 	tb.ordered = true
 	if len(tb.fields) > 0 {
-		tb.keys = make([]LValue, len(tb.fields), cap(tb.fields))
+		tb.hash().keys = make([]LValue, len(tb.fields), cap(tb.fields))
 		for i := range tb.fields {
 			tb.keys[i] = LString(tb.fields[i].key)
 		}
@@ -282,7 +282,7 @@ func (tb *LTable) addKey(key LValue) {
 	if tb.k2i != nil {
 		tb.k2i[key] = len(tb.keys)
 	}
-	tb.keys = append(tb.keys, key)
+	tb.hash().keys = append(tb.keys, key)
 }
 
 // keyIndex returns key's position in keys (0 if it isn't there).
@@ -313,7 +313,7 @@ func (tb *LTable) indexKeys() {
 	if tb.k2i != nil {
 		return
 	}
-	tb.k2i = make(map[LValue]int, len(tb.keys))
+	tb.hash().k2i = make(map[LValue]int, len(tb.keys))
 	for i, key := range tb.keys {
 		tb.k2i[key] = i
 	}
@@ -331,7 +331,7 @@ func (tb *LTable) RawSetH(key LValue, value LValue) {
 			return
 		}
 		tb.orderKeys()
-		tb.dict = make(map[LValue]LValue)
+		tb.hash().dict = make(map[LValue]LValue)
 	}
 
 	if value == LNil {
@@ -347,7 +347,7 @@ func (tb *LTable) RawSetH(key LValue, value LValue) {
 			tb.addKey(key)
 		}
 	} else if _, ok := tb.dict[key]; !ok {
-		tb.keys = append(tb.keys, key)
+		tb.hash().keys = append(tb.keys, key)
 	}
 	tb.dict[key] = value
 }
