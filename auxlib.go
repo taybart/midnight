@@ -374,16 +374,16 @@ func (ls *LState) LoadFile(path string) (*LFunction, error) {
 		return newLFunctionL(proto, ls.currentEnv(), 0), nil
 	}
 
-	var file *os.File
+	var file ioFile
 	var err error
 	if len(path) == 0 {
 		file = os.Stdin
 	} else {
-		file, err = os.Open(path)
-		defer file.Close()
+		file, err = openFile(path, os.O_RDONLY, 0) // midnight: may be packed (see midnight_fs.go)
 		if err != nil {
 			return nil, newApiErrorE(ApiErrorFile, err)
 		}
+		defer file.Close()
 	}
 
 	reader := bufio.NewReader(file)

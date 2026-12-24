@@ -150,7 +150,11 @@ func osGetEnv(L *LState) int {
 }
 
 func osRemove(L *LState) int {
-	err := os.Remove(L.CheckString(1))
+	path := L.CheckString(1)
+	err := checkNotPacked("remove", path) // midnight
+	if err == nil {
+		err = os.Remove(path)
+	}
 	if err != nil {
 		L.Push(LNil)
 		L.Push(LString(err.Error()))
@@ -162,7 +166,14 @@ func osRemove(L *LState) int {
 }
 
 func osRename(L *LState) int {
-	err := os.Rename(L.CheckString(1), L.CheckString(2))
+	from, to := L.CheckString(1), L.CheckString(2)
+	err := checkNotPacked("rename", from) // midnight
+	if err == nil {
+		err = checkNotPacked("rename", to)
+	}
+	if err == nil {
+		err = os.Rename(from, to)
+	}
 	if err != nil {
 		L.Push(LNil)
 		L.Push(LString(err.Error()))

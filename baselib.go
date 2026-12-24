@@ -238,19 +238,19 @@ func baseLoad(L *LState) int {
 func baseLoadFile(L *LState) int {
 	var reader io.Reader
 	var chunkname string
-	var err error
 	if L.GetTop() < 1 {
 		reader = os.Stdin
 		chunkname = "<stdin>"
 	} else {
 		chunkname = L.CheckString(1)
-		reader, err = os.Open(chunkname)
+		file, err := openFile(chunkname, os.O_RDONLY, 0) // midnight: may be packed (see midnight_fs.go)
 		if err != nil {
 			L.Push(LNil)
 			L.Push(LString(fmt.Sprintf("can not open file: %v", chunkname)))
 			return 2
 		}
-		defer reader.(*os.File).Close()
+		defer file.Close()
+		reader = file
 	}
 	return loadaux(L, reader, chunkname)
 }

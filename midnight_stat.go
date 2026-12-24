@@ -29,8 +29,12 @@ var statCache struct {
 	m map[string]statEntry
 }
 
-// statFile is os.Stat, cached for StatCacheTTL.
+// statFile is os.Stat, cached for StatCacheTTL. A file in the fs (see SetFS) is
+// used over one on disk.
 func statFile(path string) (os.FileInfo, error) {
+	if _, _, info, ok := statPacked(path); ok {
+		return info, nil
+	}
 	if StatCacheTTL <= 0 {
 		return os.Stat(path)
 	}

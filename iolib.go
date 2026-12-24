@@ -27,7 +27,7 @@ var ioFuncs = map[string]LGFunction{
 const lFileClass = "FILE*"
 
 type lFile struct {
-	fp     *os.File
+	fp     ioFile // midnight: may be packed (see midnight_fs.go)
 	pp     *exec.Cmd
 	writer io.Writer
 	reader *bufio.Reader
@@ -62,11 +62,11 @@ func errorIfFileIsClosed(L *LState, file *lFile) {
 	}
 }
 
-func newFile(L *LState, file *os.File, path string, flag int, perm os.FileMode, writable, readable bool) (*LUserData, error) {
+func newFile(L *LState, file ioFile, path string, flag int, perm os.FileMode, writable, readable bool) (*LUserData, error) {
 	ud := L.NewUserData()
 	var err error
 	if file == nil {
-		file, err = os.OpenFile(path, flag, perm)
+		file, err = openFile(path, flag, perm)
 		if err != nil {
 			return nil, err
 		}

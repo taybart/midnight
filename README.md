@@ -400,6 +400,11 @@ L.DoFile("script.mn")
 Midnight and Lua modules can `require` each other freely, since both compile to the
 same bytecode.
 
+`lua.SetFS(fsys)` reads files from an `fs.FS` before the disk, in every state:
+`require`, `dofile`, `loadfile`, and reads with `io`. Writes still go to disk (and
+are an error for a path `fsys` has). It's for programs packed into one file, call
+it before running any code.
+
 Lower level:
 
 ```go
