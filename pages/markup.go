@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"errors"
+
 	lua "github.com/taybart/midnight"
 )
 
@@ -99,10 +101,36 @@ func Mount(l *lua.LState, v lua.LValue, rpc, stateID string) (lua.LValue, error)
 	return mounted, nil
 }
 
+// markupLoaded is whether a state has used the markup runtime.
+func markupLoaded(l *lua.LState) bool {
+	return l.GetField(l.GetField(l.GetGlobal("package"), "loaded"), lua.MarkupLibName) != lua.LNil
+}
+
+// Errors returns the errors in the page that was just rendered which an
+// <Errored> handled, to log. A page with any shouldn't be cached.
+func Errors(l *lua.LState) []error {
+	if !markupLoaded(l) {
+		return nil
+	}
+	markup := l.GetField(l.GetField(l.GetGlobal("package"), "loaded"), lua.MarkupLibName)
+	if err := l.CallByParam(lua.P{Fn: l.GetField(markup, "errors"), NRet: 1, Protect: true}); err != nil {
+		return []error{err}
+	}
+	list, _ := l.Get(-1).(*lua.LTable)
+	l.Pop(1)
+	var errs []error
+	if list != nil {
+		for i := 1; i <= list.Len(); i++ {
+			errs = append(errs, errors.New(lua.LVAsString(list.RawGetInt(i))))
+		}
+	}
+	return errs
+}
+
 // IsInteractive returns whether the page that was just rendered has actions.
 // Pages without any never call back, so their state doesn't need keeping.
 func IsInteractive(l *lua.LState) (bool, error) {
-	if l.GetField(l.GetField(l.GetGlobal("package"), "loaded"), lua.MarkupLibName) == lua.LNil {
+	if !markupLoaded(l) {
 		return false, nil // not a markup page (ex. a redirect)
 	}
 	fn, err := l.LoadString(`return require('midnight.markup').is_interactive()`)

@@ -91,6 +91,14 @@ local function vendored_morph()
   return { src = MORPH_CDN }
 end
 
+-- Puts the <template> before this script in place of what's between the comments
+-- <!--mn:N--> and <!--/mn:N--> (see markup/boundary.lua).
+M.SWAP = '((n) => { const s = document.currentScript, t = s.previousElementSibling; let a, b; ' ..
+  'const w = document.createTreeWalker(document, NodeFilter.SHOW_COMMENT); ' ..
+  "while (!b && w.nextNode()) { const c = w.currentNode; if (c.data === 'mn:' + n) a = c; else if (a && c.data === '/mn:' + n) b = c } " ..
+  'if (b) { const r = document.createRange(); r.setStartBefore(a); r.setEndAfter(b); r.deleteContents(); r.insertNode(t.content) } ' ..
+  't.remove(); s.remove() })(%d)'
+
 M.CLIENT = CLIENT
 M.vendored_morph = vendored_morph
 

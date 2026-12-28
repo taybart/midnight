@@ -199,6 +199,39 @@ local s = css({
   the same rules are only added once). For per-instance values, use the
   `style` attribute.
 
+## Loading and errors
+
+`<Loading>` shows a fallback until its children are rendered, and `<Errored>` shows
+one if they fail:
+
+```midnight
+local { Loading, Errored } = require('midnight.markup')
+
+local Stories = () -> {
+  local stories = fetch_stories()   -- slow
+  return <ul>{map(stories, (s) -> <li>{s.title}</li>)}</ul>
+}
+
+<Errored fallback={<p>couldn't load the stories</p>}>
+  <Loading fallback={<Spinner/>}><Stories/></Loading>
+</Errored>
+```
+
+- What's slow has to run in a component (or function) in the `<Loading>`. The page's
+  script runs before anything is rendered, so nothing can be sent while it waits.
+- **`<Loading>`** needs a host that can send a page in parts (the [`pages`](PAGES.md)
+  package and rest do): the page is sent w/ fallbacks, and the content follows in the
+  same response. If the whole page is ready in 50ms, it's just sent. In any other render
+  (`render`, `document`, actions), it renders its children, w/o the fallback.
+- Several `<Loading>`s are rendered one after another, in order.
+- **`<Errored>`**'s fallback is an element, or a function that gets the error
+  (`(e) -> <p>{e}</p>`, careful: it can have source in it). It handles errors of
+  everything in it, also in a `<Loading>` after the page was sent.
+- Pages w/ actions are always sent whole. If the only actions are in a slow `<Loading>`,
+  that's found out too late: the page reloads once, and isn't sent in parts after that.
+- Functions in a `<Loading>`'s fallback aren't actions. `<Loading>` doesn't work in
+  `<head>`.
+
 ## Custom elements
 
 Behavior on the client is plain js, as [custom elements](https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_custom_elements).
@@ -313,6 +346,10 @@ The host has to run the page and its actions in the same lua state (the
 | `scripts()` | the module scripts of the element libraries used in the last render (or `''`) |
 | `mount(root, { rpc, headers, morph })` | makes `root()` the interactive page (actions POST to `rpc`, or the page's own url), returns `root()` |
 | `dispatch(id, data)` | runs an action, returns `{ headers, body }` (what changed) |
+| `<Errored fallback>` | its children, or the fallback if they fail (see above) |
+| `<Loading fallback>` | its children, w/ the fallback until they're ready if the page is sent in parts (see above) |
+| `errors()` | the errors `<Errored>`s handled in the last render (a page w/ any shouldn't be cached) |
+| `stream(node)` | renders the mounted page in parts, for hosts (see `pages/stream.go`) |
 | `is_interactive()` | whether the last render of the mounted page had actions |
 | `session()` | a page of its own (state and actions), for hosts serving many pages from one state (see below) |
 | `s:render(root)` | renders `root()` (or a node) w/ the session's state, actions as `data-mn-<event>="id"` attributes |

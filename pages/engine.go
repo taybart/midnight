@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	lua "github.com/taybart/midnight"
@@ -44,7 +45,8 @@ type Options struct {
 	// BeforeRequest, before the page's Setup options), ex. to add modules or
 	// globals.
 	Setup func(l *lua.LState, r *http.Request) error
-	// OnError is called with errors from page scripts (the response is a 500).
+	// OnError is called with errors from page scripts (the response is a 500,
+	// unless an <Errored> handled it, or part of the page was already sent).
 	// The default logs them.
 	OnError func(r *http.Request, err error)
 }
@@ -207,6 +209,9 @@ type handler struct {
 	actionURL string // "" for the page's own url
 	modules   []luaModule
 	cache     *responseCache // nil without Cache
+	// interactive is set once the page had actions in a part that was streamed:
+	// it's not streamed anymore (see Stream)
+	interactive atomic.Bool
 }
 
 func (h *handler) with(opts []Option) *handler {
@@ -221,7 +226,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		res, err = h.cachedRender(r)
+		var sent bool
+		if res, sent, err = h.cachedRender(w, r); sent {
+			return
+		}
 	case http.MethodPost:
 		res, err = h.action(r)
 	default:
@@ -290,25 +298,33 @@ func (h *handler) request(l *lua.LState, r *http.Request, stateID string) error 
 }
 
 // cachedRender renders the page, or serves it from its cache (see Cache).
-func (h *handler) cachedRender(r *http.Request) (Response, error) {
+// The bool is whether it was sent already (see Stream).
+func (h *handler) cachedRender(w http.ResponseWriter, r *http.Request) (Response, bool, error) {
 	if h.cache == nil {
-		res, _, err := h.render(r)
-		return res, err
+		page, err := h.render(w, r)
+		return page.res, page.sent, err
 	}
 	key := h.cache.key(r)
 	if res, ok := h.cache.get(key); ok {
-		return res, nil
+		return res, false, nil
 	}
-	res, interactive, err := h.render(r)
-	if err == nil {
-		h.cache.store(r, key, &res, interactive)
+	page, err := h.render(w, r)
+	if err == nil && !page.failed {
+		h.cache.store(r, key, &page.res, page.interactive)
 	}
-	return res, err
+	return page.res, page.sent, err
+}
+
+type renderedPage struct {
+	res         Response
+	interactive bool
+	sent        bool // it was streamed, res is the finished page
+	failed      bool // some of it failed (see <Errored>), so it's not for a cache
 }
 
 // render renders the page in a new state, which is kept if it's interactive
 // (has actions).
-func (h *handler) render(r *http.Request) (Response, bool, error) {
+func (h *handler) render(w http.ResponseWriter, r *http.Request) (renderedPage, error) {
 	id, st := h.engine.states.New()
 	keep := false
 	l := st.L
@@ -322,11 +338,11 @@ func (h *handler) render(r *http.Request) (Response, bool, error) {
 	}()
 
 	if err := h.setup(l, r, id); err != nil {
-		return Response{}, false, err
+		return renderedPage{}, err
 	}
 	l.SetTop(0)
 	if err := h.load(l); err != nil {
-		return Response{}, false, err
+		return renderedPage{}, err
 	}
 	page := l.Get(1)
 	if fn, ok := page.(*lua.LFunction); ok {
@@ -334,30 +350,50 @@ func (h *handler) render(r *http.Request) (Response, bool, error) {
 		if h.props != nil {
 			p, err := h.props(r)
 			if err != nil {
-				return Response{}, false, fmt.Errorf("props: %w", err)
+				return renderedPage{}, fmt.Errorf("props: %w", err)
 			}
 			if props, err = toLuaValue(l, p); err != nil {
-				return Response{}, false, fmt.Errorf("props: %w", err)
+				return renderedPage{}, fmt.Errorf("props: %w", err)
 			}
 		}
 		if err := l.CallByParam(lua.P{Fn: fn, NRet: 1, Protect: true}, props); err != nil {
-			return Response{}, false, err
+			return renderedPage{}, err
 		}
 		page = l.Get(-1)
 	}
 	if _, ok := page.(*lua.LTable); !ok {
-		return Response{}, false, fmt.Errorf("page must return a component, markup element, or response table%s", returnedHint(page))
+		return renderedPage{}, fmt.Errorf("page must return a component, markup element, or response table%s", returnedHint(page))
 	}
 	mounted, err := Mount(l, page, h.actionURL, id)
 	if err != nil {
-		return Response{}, false, err
+		return renderedPage{}, err
 	}
-	res, err := MapResult(l, mounted)
-	if err != nil {
-		return Response{}, false, err
+	onError := func(err error) { h.engine.opts.OnError(r, err) }
+	var out renderedPage
+	if CanStream(r) && !h.interactive.Load() {
+		s, err := Stream(l, mounted, w, StreamOptions{OnError: onError})
+		if err != nil {
+			return renderedPage{}, err
+		}
+		if s.Sent && s.Interactive {
+			h.interactive.Store(true)
+		}
+		out = renderedPage{res: s.Response, interactive: s.Interactive, sent: s.Sent, failed: s.Failed}
+	} else {
+		if out.res, err = MapResult(l, mounted); err != nil {
+			return renderedPage{}, err
+		}
+		if out.interactive, err = IsInteractive(l); err != nil {
+			return renderedPage{}, err
+		}
+		for _, err := range Errors(l) {
+			out.failed = true
+			onError(err)
+		}
 	}
-	keep, err = IsInteractive(l)
-	return res, keep, err
+	// (a streamed page w/ actions reloads itself, it doesn't use this state)
+	keep = out.interactive && !out.sent
+	return out, nil
 }
 
 // action runs an action in the page's kept state.
@@ -394,6 +430,9 @@ func (h *handler) action(r *http.Request) (Response, error) {
 	res, err := dispatch(l, body.ID, luaconv.FromGo(l, body.Data))
 	if err != nil {
 		return Response{}, err
+	}
+	for _, err := range Errors(l) {
+		h.engine.opts.OnError(r, err)
 	}
 	return MapResult(l, res)
 }

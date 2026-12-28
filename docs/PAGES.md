@@ -92,6 +92,20 @@ app.All("/app", adaptor.HTTPHandler(h))            // fiber (github.com/gofiber/
   `MaxStates`, and a `410` for a closed one makes the page reload. Pages without actions are
   static: no client script, and no state is kept.
 
+### Slow pages
+
+A page w/ [`<Loading>`](MARKUP.md#loading-and-errors) is sent in parts when it takes
+longer than 50ms: the page w/ its fallbacks, then the slow content.
+
+- Only when a browser is loading the page (`Sec-Fetch-Mode: navigate`, which browsers
+  only send to https and localhost). Crawlers, `fetch`, `curl`, etc. get the whole page.
+- The router's middleware has to pass on `Flush` (or have `Unwrap`), otherwise it all
+  arrives at the end.
+- Once part of the page was sent, an error can't be a `500`: w/o an `<Errored>` around
+  it, that content is left out. `OnError` is called either way, also for errors an
+  `<Errored>` handled.
+- With `pages.Cache`, the whole page is cached, unless part of it failed.
+
 ### Where pages come from
 
 | | |

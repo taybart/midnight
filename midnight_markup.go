@@ -35,6 +35,8 @@ var (
 	markupCSSSource string
 	//go:embed lib/markup/client.lua
 	markupClientSource string
+	//go:embed lib/markup/boundary.lua
+	markupBoundarySource string
 	//go:embed lib/markup/idiomorph.lua
 	markupMorphLibSource string
 )
@@ -194,6 +196,7 @@ var markupLibs = []*embeddedLib{
 	{name: MarkupLibName + ".json", source: markupJSONSource},
 	{name: MarkupLibName + ".css", source: markupCSSSource},
 	{name: MarkupLibName + ".client", source: markupClientSource},
+	{name: MarkupLibName + ".boundary", source: markupBoundarySource},
 	{name: MarkupMorphLibName, source: markupMorphLibSource},
 }
 

@@ -63,6 +63,8 @@ local function new_page()
     last_render = nil,
     -- sheets in the last document of the mounted page
     sent_sheets = 0,
+    -- errors that an <Errored> handled in the last render
+    errors = {},
   }
 end
 -- The page being rendered.
@@ -134,6 +136,13 @@ local marked = {}
 -- its buffer. Components also have what `state` needs: { hook, instances }.
 local frame
 
+-- Whether what's being rendered is a placeholder (the fallback of a pending
+-- <Loading>), so it can't have actions.
+local inert = false
+
+-- <Errored> and <Loading> (see markup/boundary.lua), set below.
+local boundary
+
 local component_ids = setmetatable({}, { __mode = 'k' })
 local next_component_id = 0
 local function component_id(fn)
@@ -161,7 +170,7 @@ local render_to
 -- isn't an action: functions are event handlers, which only mean something in
 -- the browser (see `mount`).
 local function function_attr(key, value)
-  local event = P.mounted and event_name(key)
+  local event = P.mounted and not inert and event_name(key)
   if not event then
     return nil
   end
@@ -342,6 +351,20 @@ local function render_component(buf, node, raw_text, path, owners)
   local entry = tracked and { parent = frame.id }
   rendered[id] = entry or true
 
+  local render_boundary = boundary.render[node[1]]
+  if render_boundary then
+    local own, own_frame = {}, { id = id, next_action = 0 }
+    if entry then entry.own = own end
+    render_boundary(own, own_frame, node[2], raw_text, entry)
+    buf[#buf + 1] = own
+    if entry then
+      entry.children = own_frame.children
+      frame.children = frame.children or {}
+      frame.children[#buf] = id
+    end
+    return
+  end
+
   -- (if the component fails, `render` restores these)
   local parent, parent_frame = current, frame
   frame = { id = id, next_action = 0, hook = 0, instances = P.instances }
@@ -405,6 +428,55 @@ end
 
 local render_depth, nested_renders = 0, 0
 
+-- start resets what's kept per render, for a new (outermost) one.
+local function start()
+  P.actions, P.errors, rendered, marked, nested_renders = {}, {}, {}, {}, 0
+  libs, lib_seen = {}, {}
+end
+
+-- finish returns the html of an outermost render, and keeps what later renders
+-- need from it.
+local function finish(buf, root_frame, was_tracked)
+  local html = join(buf, next(P.actions) == nil and marked or nil)
+  for id in pairs(P.instances) do
+    if not rendered[id] then
+      P.instances[id] = nil
+    end
+  end
+  -- (only `dispatch` compares renders, and only pages w/ actions have one)
+  if was_tracked and (dispatching or next(P.actions) ~= nil) then
+    for _, entry in pairs(rendered) do
+      -- (one that failed, in a nested render that was caught, has no html)
+      if entry.own then
+        entry.shell = shell(entry.own, entry.children or NO_CHILDREN)
+      end
+    end
+    P.last_render = { instances = rendered, shell = shell(buf, root_frame.children or NO_CHILDREN) }
+  else
+    P.last_render = nil
+  end
+  return html
+end
+
+-- render_root renders a node w/ a frame of its own, and returns its buffer and
+-- frame, and whether it's tracked.
+local function render_root(node, root)
+  local parent, parent_frame, parent_tracked, parent_inert = current, frame, tracked, inert
+  tracked, inert = P.mounted ~= nil, false
+  frame = { id = root, next_action = 0 }
+
+  render_depth = render_depth + 1
+  local buf = {}
+  local ok, err = pcall(render_to, buf, node, false, root)
+  render_depth = render_depth - 1
+  local root_frame, was_tracked = frame, tracked
+  current, frame, tracked, inert = parent, parent_frame, parent_tracked, parent_inert
+  if not ok then
+    error(err, 0)
+  end
+  return buf, root_frame, was_tracked
+end
+
 -- render(node) renders a node (or string, list, etc.) to an HTML string.
 function M.render(node)
   -- renders can nest (ex. `tostring(<b/>)` in a component), only the
@@ -414,50 +486,25 @@ function M.render(node)
     return with_page(new_page(), false, M.render, node)
   end
   local root = 'r'
-  local parent, parent_frame, parent_tracked = current, frame, tracked
-  tracked = P.mounted ~= nil
   if outermost then
-    P.actions, rendered, marked, nested_renders = {}, {}, {}, 0
-    libs, lib_seen = {}, {}
+    start()
   else
     nested_renders = nested_renders + 1
     root = 'n' .. nested_renders
   end
-  frame = { id = root, next_action = 0 }
-
-  render_depth = render_depth + 1
-  local buf = {}
-  local ok, err = pcall(render_to, buf, node, false, root)
-  render_depth = render_depth - 1
-  local root_frame, was_tracked = frame, tracked
-  current, frame, tracked = parent, parent_frame, parent_tracked
-  if not ok then
-    error(err, 0)
+  local buf, root_frame, was_tracked = boundary.without_stream(render_root, node, root)
+  if outermost then
+    return finish(buf, root_frame, was_tracked)
   end
-
   -- a nested render can't know yet whether the page has actions, so it
   -- keeps the attributes
-  local html = join(buf, outermost and next(P.actions) == nil and marked or nil)
-  if outermost then
-    for id in pairs(P.instances) do
-      if not rendered[id] then
-        P.instances[id] = nil
-      end
-    end
-    -- (only `dispatch` compares renders, and only pages w/ actions have one)
-    if was_tracked and (dispatching or next(P.actions) ~= nil) then
-      for _, entry in pairs(rendered) do
-        -- (one that failed, in a nested render that was caught, has no html)
-        if entry.own then
-          entry.shell = shell(entry.own, entry.children or NO_CHILDREN)
-        end
-      end
-      P.last_render = { instances = rendered, shell = shell(buf, root_frame.children or NO_CHILDREN) }
-    else
-      P.last_render = nil
-    end
-  end
-  return html
+  return join(buf)
+end
+
+-- errors() returns the errors that <Errored>s handled in the last render of the
+-- page (messages), for hosts to log. A page w/ any shouldn't be cached.
+function M.errors()
+  return P.errors
 end
 
 -- state(init) returns the state of the component being rendered: a table
@@ -540,11 +587,12 @@ function M.elements(src, tags)
   return components
 end
 
--- scripts() returns the module scripts that load the element libraries used
--- in the last render (or '' if none).
-function M.scripts()
+-- scripts_from returns the module scripts of the libraries used in the last
+-- render, from the `first`th one.
+local function scripts_from(first)
   local out = {}
-  for _, lib in ipairs(libs) do
+  for l = first, #libs do
+    local lib = libs[l]
     local calls = {}
     for i, t in ipairs(lib.tags) do
       calls[i] = 'r(' .. js_string(t[2]) .. ', ' .. js_string(t[1]) .. ');'
@@ -553,6 +601,12 @@ function M.scripts()
       '; const src = ' .. js_string(lib.src) .. '; ' .. REGISTER .. ' ' .. table.concat(calls, ' ') .. '</script>'
   end
   return table.concat(out)
+end
+
+-- scripts() returns the module scripts that load the element libraries used
+-- in the last render (or '' if none).
+function M.scripts()
+  return scripts_from(1)
 end
 
 -- mount(root, { rpc, headers, morph }) renders `root()` as the page, and
@@ -745,13 +799,9 @@ function Session:is_interactive()
   return next(self.page.actions) ~= nil
 end
 
--- document(node) is like render, but prefixed w/ `<!DOCTYPE html>`. For a
--- mounted page w/ actions, it includes the client script.
-function M.document(node)
-  if fragments and render_depth == 0 then
-    return with_page(new_page(), false, M.document, node)
-  end
-  local html = M.render(node)
+-- compose makes a document of a page's html: w/ a doctype, its styles, and
+-- scripts.
+local function compose(html)
   -- where the styles go
   local styles, styles_at = M.styles() .. M.scripts(), 1
   if styles ~= '' then
@@ -794,6 +844,78 @@ function M.document(node)
     '<!DOCTYPE html>', html:sub(1, first_at - 1), first,
     html:sub(first_at, second_at - 1), second, html:sub(second_at),
   })
+end
+
+-- document(node) is like render, but prefixed w/ `<!DOCTYPE html>`. For a
+-- mounted page w/ actions, it includes the client script.
+function M.document(node)
+  if fragments and render_depth == 0 then
+    return with_page(new_page(), false, M.document, node)
+  end
+  return compose(M.render(node))
+end
+
+-- with_frame calls `render_to` w/ this frame.
+local function with_frame(buf, own_frame, node, raw_text, path, is_inert)
+  local parent, parent_inert = frame, inert
+  frame, inert = own_frame, inert or is_inert or false
+  render_to(buf, node, raw_text, path)
+  frame, inert = parent, parent_inert
+end
+
+-- What <Errored>, <Loading>, and streaming use of the render.
+boundary = require('midnight.markup.boundary')({
+  page = function() return P end,
+  rendered = function() return rendered end,
+  marked = function() return marked end,
+  inert = function() return inert end,
+  -- render(buf, frame, node, raw_text, path, inert) renders a node into `buf`
+  render = with_frame,
+  -- try is render, but returns false and the error if it fails
+  try = function(...)
+    local parent, parent_frame, parent_tracked, parent_inert = current, frame, tracked, inert
+    local ok, err = pcall(with_frame, ...)
+    current, frame, tracked, inert = parent, parent_frame, parent_tracked, parent_inert
+    return ok, err
+  end,
+  -- nested calls `fn` as part of the page's render, after its first part
+  nested = function(fn, ...)
+    local parent_tracked = tracked
+    tracked = P.mounted ~= nil
+    render_depth = render_depth + 1
+    local ok, err = pcall(fn, ...)
+    render_depth = render_depth - 1
+    tracked = parent_tracked
+    if not ok then
+      error(err, 0)
+    end
+  end,
+  finish = finish,
+  compose = compose,
+  scripts = scripts_from,
+  script_count = function() return #libs end,
+})
+M.Errored, M.Loading = boundary.Errored, boundary.Loading
+
+-- stream(node) starts rendering the mounted page, w/o what's in its <Loading>s.
+-- For hosts that can send a page in parts (see markup/boundary.lua, and
+-- pages/stream.go):
+--
+--   local s = stream(node)
+--   local first = s:shell()       -- the page, w/ fallbacks
+--   while s:has_pending() do
+--     s:step()                    -- renders the next <Loading>
+--     send(s:chunks())            -- html to add to the page
+--   end
+--   s:document()                  -- the whole page (ex. to cache)
+--
+-- A page w/ actions (`is_interactive`) can't be sent in parts.
+function M.stream(node)
+  assert(P.mounted, 'markup: stream requires a mounted page (see mount)')
+  return boundary.start(function()
+    start()
+    return render_root(node, 'r')
+  end)
 end
 
 Node.__tostring = M.render
