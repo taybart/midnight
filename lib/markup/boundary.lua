@@ -1,4 +1,4 @@
--- midnight.markup.boundary: <Errored> and <Loading>, and streaming pages w/
+-- midnight.markup.boundary: <Errored> and <Loading>, and streaming pages with
 -- them. Part of midnight.markup, which gives it what it needs from the render
 -- (`core`, see there).
 --
@@ -6,7 +6,7 @@
 -- element, or a function of the error that returns one.
 --
 -- <Loading fallback={...}> renders its children. While a page is streamed (see
--- `stream`), they're rendered after the rest of the page, which can be sent w/
+-- `stream`), they're rendered after the rest of the page, which can be sent with
 -- `fallback` in their place. Any other render waits for them.
 
 local css = require('midnight.markup.css')
@@ -140,7 +140,7 @@ return function(core)
   local Stream = {}
   Stream.__index = Stream
 
-  -- with(self, fn, ...) calls `fn` w/ self as the page being streamed.
+  -- with(self, fn, ...) calls `fn` with self as the page being streamed.
   local function with(self, fn, ...)
     local previous, previous_errored = stream, errored
     stream, errored = self, nil
@@ -151,7 +151,7 @@ return function(core)
     end
   end
 
-  -- start(first) starts streaming the page that `first()` renders (w/o the
+  -- start(first) starts streaming the page that `first()` renders (without the
   -- children of its <Loading>s): it returns its buffer.
   function B.start(first)
     local self = setmetatable({ pending = {}, regions = {}, queue = {}, last = 0 }, Stream)
@@ -199,7 +199,7 @@ return function(core)
     end
   end
 
-  -- add appends the html of a buffer to `out`, for the browser: w/ comments
+  -- add appends the html of a buffer to `out`, for the browser: with comments
   -- around what can still change, and fallbacks for what's pending.
   local function add(self, buf, out)
     local region = self.regions[buf]
@@ -221,7 +221,7 @@ return function(core)
     end
   end
 
-  -- shell() returns the page as it is now, w/ fallbacks.
+  -- shell() returns the page as it is now, with fallbacks.
   function Stream:shell()
     local out = {}
     add(self, self.buf, out)
