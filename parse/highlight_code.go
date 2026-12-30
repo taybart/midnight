@@ -91,6 +91,48 @@ func highlightMidnight(text string) []CodeSpan {
 		return j, newline
 	}
 
+	// line returns the span before (dir -1) or after (dir 1) i on the same line,
+	// skipping whitespace, or -1.
+	line := func(i, dir int) int {
+		for j := i + dir; j >= 0 && j < len(spans); j += dir {
+			if spans[j].Kind != HlPlain || strings.TrimSpace(tok(j)) != "" {
+				return j
+			}
+			if strings.Contains(tok(j), "\n") {
+				break
+			}
+		}
+		return -1
+	}
+	// isTypeDecl checks for `type Name =` / `type Name<` (see isTypeDeclaration).
+	isTypeDecl := func(i int) bool {
+		name := line(i, 1)
+		if name < 0 || spans[name].Kind != HlWord {
+			return false
+		}
+		after, _ := next(name)
+		return after >= 0 && (tok(after) == "=" || tok(after) == "<")
+	}
+	// isCast checks for `value as T` (see isAs).
+	isCast := func(i int) bool {
+		value, t := line(i, -1), line(i, 1)
+		if value < 0 || t < 0 {
+			return false
+		}
+		switch spans[value].Kind {
+		case HlWord, HlConstant, HlNumber, HlString:
+		default:
+			if s := tok(value); s != ")" && s != "]" && s != "}" {
+				return false
+			}
+		}
+		switch spans[t].Kind {
+		case HlWord, HlConstant, HlNumber, HlString:
+			return true
+		}
+		return tok(t) == "(" || tok(t) == "{"
+	}
+
 	out := make([]CodeSpan, len(spans))
 	for i, s := range spans {
 		class := midnightHighlightClasses[s.Kind]
@@ -103,6 +145,8 @@ func highlightMidnight(text string) []CodeSpan {
 				nextKind, nextText = spans[j].Kind, tok(j)
 			}
 			switch {
+			case word == "type" && isTypeDecl(i), word == "as" && isCast(i):
+				class = ClassKeyword
 			case highlightBuiltins[word]:
 				class = ClassBuiltin
 			case word == "match" && j >= 0 && nextKind != HlSymbol:

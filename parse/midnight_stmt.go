@@ -161,6 +161,7 @@ func (p *midnightParser) variableDeclaration(scope string, line int, isConst boo
 			p.declareAt(name, scope, p.lastName)
 			declared = append(declared, name)
 		}
+		p.annotation()
 	})
 
 	// (the values can't refer to the names, ex. the x in `local x = x + 1`
@@ -287,6 +288,8 @@ func (p *midnightParser) statement() []ast.Stmt {
 		stmts = []ast.Stmt{p.functionDeclaration("")}
 	case p.isClassDeclaration():
 		stmts = p.classDeclaration("")
+	case p.isTypeDeclaration():
+		p.typeDeclaration()
 	case p.is("local"), p.is("global"), p.is("module") && !p.isModuleAccess():
 		scope := p.consume()
 

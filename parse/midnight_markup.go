@@ -326,14 +326,14 @@ func (lx *midnightLexer) markupExpression() {
 			lx.throwEOF("unterminated markup expression")
 		case lx.peek(0) == '{':
 			braceDepth++
-			lx.emit(midnightSymbol, "{", lx.line)
 			lx.mark(HlSymbol, 1)
 			lx.pos++
+			lx.emit(midnightSymbol, "{", lx.line)
 		case lx.peek(0) == '}':
 			braceDepth--
-			lx.emit(midnightSymbol, "}", lx.line)
 			lx.mark(HlSymbol, 1)
 			lx.pos++
+			lx.emit(midnightSymbol, "}", lx.line)
 		default:
 			lx.token()
 		}

@@ -15,8 +15,8 @@ func (p *midnightParser) returnList() []ast.Expr {
 		return p.expressionList()
 	}
 
-	limit, limitIndex := p.lookPastSurround(p.index)
-	if isMidnightSyntax(limit, "->") || isMidnightSyntax(limit, "=>") {
+	_, limitIndex := p.lookPastSurround(p.index)
+	if p.isArrowAfter(limitIndex) {
 		return []ast.Expr{p.arrowFunction()}
 	}
 
@@ -93,6 +93,7 @@ func (p *midnightParser) parameters() (*ast.ParList, []ast.Stmt) {
 				varargs := midnightLine(&ast.TableExpr{Fields: []*ast.Field{{Value: midnightLine(&ast.Comma3Expr{}, line)}}}, line)
 				prelude = append(prelude, midnightLocal([]string{name}, []ast.Expr{varargs}, line))
 			}
+			p.annotation()
 
 			p.branch(",")
 			if !p.is(")") {
@@ -110,6 +111,7 @@ func (p *midnightParser) parameters() (*ast.ParList, []ast.Stmt) {
 		}
 
 		parList.Names = append(parList.Names, name)
+		p.annotation()
 
 		if p.branch("=") {
 			prelude = append(prelude, p.defaultValue(midnightIdent(name, line), p.expression(1), line))
@@ -149,6 +151,7 @@ func (p *midnightParser) arrowFunction() ast.Expr {
 
 	if p.is("(") {
 		parList, prelude = p.parameters()
+		p.returnAnnotation(true)
 		p.isVarargs = parList.HasVargs
 	} else {
 		p.isVarargs = false
@@ -213,7 +216,9 @@ func (p *midnightParser) functionBody(line int) *ast.FunctionExpr {
 
 	defer p.functionBounds()()
 
+	p.typeParams()
 	parList, prelude := p.parameters()
+	p.returnAnnotation(false)
 	p.isVarargs = parList.HasVargs
 	body, lastLine := p.functionBlock()
 	p.isVarargs = oldIsVarargs

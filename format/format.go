@@ -39,6 +39,8 @@ type token struct {
 	// Column of the token in the source, and the indentation (width) of its
 	// line (only set for comments).
 	column, indent int
+	// Whether the token is part of a type (ex. an annotation, see parse.Types).
+	inType bool
 }
 
 // Format formats Midnight source. It returns an error if the source doesn't parse,
@@ -46,7 +48,7 @@ type token struct {
 func Format(source []byte, opts Options) ([]byte, error) {
 	text := strings.ReplaceAll(string(source), "\r\n", "\n")
 
-	before, err := dump(text, opts)
+	before, types, err := dump(text, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +69,7 @@ func Format(source []byte, opts Options) ([]byte, error) {
 		}
 	}
 
+	tokens = markTypes(tokens, types)
 	tokens = trailingCommas(tokens)
 	expandBraces(tokens)
 	for _, t := range tokens {
@@ -79,7 +82,7 @@ func Format(source []byte, opts Options) ([]byte, error) {
 
 	formatted := render(tokens)
 
-	after, err := dump(formatted, opts)
+	after, _, err := dump(formatted, opts)
 	if err != nil {
 		return nil, fmt.Errorf("formatter bug, output doesn't parse: %w", err)
 	}
@@ -90,12 +93,44 @@ func Format(source []byte, opts Options) ([]byte, error) {
 	return []byte(formatted), nil
 }
 
-func dump(text string, opts Options) (string, error) {
-	chunk, err := parse.ParseMidnight(strings.NewReader(text), "<format>")
+// dump returns the program text parses to, including its types (which aren't in
+// the AST).
+func dump(text string, opts Options) (string, *parse.Types, error) {
+	types := &parse.Types{}
+	chunk, err := parse.ParseMidnightWithOptions(strings.NewReader(text), "<format>", parse.MidnightOptions{Types: types})
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return parse.Dump(chunk), nil
+	var b strings.Builder
+	b.WriteString(parse.Dump(chunk))
+	for _, s := range types.Spans {
+		fmt.Fprintf(&b, "type %s %v %v\n", s.Name, s.Params, s.Type)
+	}
+	return b.String(), types, nil
+}
+
+// markTypes sets inType on the tokens that are part of a type. A `>=` that ends
+// one (ex. `local x: List<T>= y`) is split.
+func markTypes(tokens []*token, types *parse.Types) []*token {
+	result := make([]*token, 0, len(tokens))
+	spans := types.Spans
+	for _, t := range tokens {
+		for len(spans) > 0 && spans[0].End <= t.Start {
+			spans = spans[1:]
+		}
+		t.inType = len(spans) > 0 && spans[0].Start <= t.Start
+		result = append(result, t)
+		if t.inType && is(t, ">=") {
+			equals := *t
+			t.Text, equals.Text = ">", "="
+			t.End--
+			equals.Start++
+			equals.spaced = false
+			equals.inType = equals.Start < spans[0].End
+			result = append(result, &equals)
+		}
+	}
+	return result
 }
 
 /* Token classes {{{ */
@@ -156,11 +191,12 @@ func isValue(t *token) bool {
 	case parse.RawWord:
 		return !keywords[t.Text]
 	}
-	return is(t, ")", "]", "}", "...")
+	return is(t, ")", "]", "}", "...") || t.inType && is(t, ">", ">>", "?")
 }
 
 func isBinaryOperator(t *token) bool {
-	return t != nil && t.Kind == parse.RawSymbol && binaryOperators[t.Text]
+	return t != nil && t.Kind == parse.RawSymbol && binaryOperators[t.Text] &&
+		!(t.inType && is(t, "<", ">", ">>")) // (brackets in a type)
 }
 
 /* }}} */
@@ -264,6 +300,8 @@ func isTableBrace(tokens []*token, i int) bool {
 	}
 	prev := tokens[i-1]
 	switch {
+	case tokens[i].inType:
+		return true
 	case is(prev, "->", "=>"):
 		return false // arrow function bodies are always blocks
 	case isValue(prev):
@@ -514,6 +552,18 @@ func isUnary(t, prev *token) bool {
 	return prev == nil || !isValue(prev)
 }
 
+// spaceInType is spaceBetween for the tokens of a type (after the cases that
+// aren't different in one, ex. commas).
+func spaceInType(a, b *token) bool {
+	switch {
+	case is(b, ":", "?", "[", "<", ">", ">>"), is(a, "<"):
+		return false
+	case is(a, "-"):
+		return false // `-1`
+	}
+	return true
+}
+
 // spaceBetween checks whether to put a space between tokens a and b on a line
 // (`beforeA` is the token before `a`, for unary operators).
 func spaceBetween(a, b, beforeA *token) bool {
@@ -534,9 +584,11 @@ func spaceBetween(a, b, beforeA *token) bool {
 		return !is(a, "{")
 	case is(a, "."), is(b, "."):
 		return false
+	case a.inType && b.inType || b.inType && is(b, ":", "<"):
+		return spaceInType(a, b)
 	case is(a, ":", "::"), is(b, ":", "::"):
 		return b.spaced // method calls vs `{ a: b }` destructures, labels
-	case assignmentOperators[a.Text] && a.Kind == parse.RawSymbol && is(b, "=") && !b.spaced && !b.synthetic:
+	case assignmentOperators[a.Text] && a.Kind == parse.RawSymbol && !a.inType && is(b, "=") && !b.spaced && !b.synthetic:
 		return false // compound assignment (ex. `+=`)
 	case is(a, "-") && strings.HasPrefix(b.Text, "-"):
 		return true // `- -x`, `--x` would be a comment

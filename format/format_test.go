@@ -123,3 +123,39 @@ func TestFormatErrors(t *testing.T) {
 		t.Error("formatted invalid source")
 	}
 }
+
+func TestFormatTypes(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"local x:number=1\nconst y :  string? = nil", "local x: number = 1\nconst y: string? = nil"},
+		{"local a:number,b:string[] ? = f()", "local a: number, b: string[]? = f()"},
+		{"local {a, b: c}:T={}", "local { a, b: c }: T = {}"},
+		{"local f=(a:number,...:string):T->a", "local f = (a: number, ...: string): T -> a"},
+		{"function f<T,U>(x:T,...rest:U):(T,string?){ g() }", "function f<T, U>(x: T, ...rest: U): (T, string?) { g() }"},
+		{"local g:(a:number,(b)->c)->()=x", "local g: (a: number, (b) -> c) -> () = x"},
+		{"type X=\n|'a'\n|-1", "type X =\n  | 'a'\n  | -1"},
+		{`type X="a"|"it's"`, `type X = 'a' | "it's"`},
+		{"type M<K,V>={[K]:V,n:number}", "type M<K, V> = { [K]: V, n: number }"},
+		{"type M={\na:number,\nb:{c:T}\n}", "type M = {\n  a: number,\n  b: { c: T },\n}"},
+		{"type M = {a:number,}", "type M = { a: number }"},
+		{"local n=(x as(string)->T)(1)", "local n = (x as (string) -> T)(1)"},
+		{"local n = x as{a:T}", "local n = x as { a: T }"},
+		{"for k:string,v:T in pairs(t) { f(k) }", "for k: string, v: T in pairs(t) { f(k) }"},
+		// a type's `>` doesn't continue on the next line, or close to a table
+		{"local x : Map<string,List<T>>\nf()", "local x: Map<string, List<T>>\nf()"},
+		{"local x : Map<string,T>= y", "local x: Map<string, T> = y"},
+		{"local x: A<B<T>>= y", "local x: A<B<T>> = y"},
+		{"function f(): List<T> {\ng()\n}", "function f(): List<T> {\n  g()\n}"},
+		{"function f(): T? {\ng()\n}", "function f(): T? {\n  g()\n}"},
+		{"function f(): {a:T} {\ng()\n}", "function f(): { a: T } {\n  g()\n}"},
+		{"local class A {\nname:string\nlegs:number=4\nspeak<T>():string{ g() }\n}",
+			"local class A {\n  name: string\n  legs: number = 4\n  speak<T>(): string { g() }\n}"},
+		// not types
+		{"(obj):method()\nlocal y = a<b", "(obj):method()\nlocal y = a < b"},
+	}
+	for _, c := range cases {
+		got := testFormat(t, c.in, []byte(c.in), Options{})
+		if got != nil && string(got) != c.want+"\n" {
+			t.Errorf("%q\n  got  %q\n  want %q", c.in, got, c.want+"\n")
+		}
+	}
+}

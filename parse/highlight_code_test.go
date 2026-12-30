@@ -47,6 +47,10 @@ func TestHighlightCode(t *testing.T) {
 		{"midnight", "const x = 1", `[keyword:const] x [operator:=] [number:1]`},
 		{"midnight", "module const { a } = t", `[keyword:module] [keyword:const] [punct:{] a [punct:}] [operator:=] t`},
 		{"midnight", "const = 1", `const [operator:=] [number:1]`},
+		{"midnight", "type A<T> = B", `[keyword:type] A[operator:<]T[operator:>] [operator:=] B`},
+		{"midnight", "type(x)\ntype = 1", "[builtin:type][punct:(]x[punct:)]\n[builtin:type] [operator:=] [number:1]"},
+		{"midnight", "f() as T", `[function:f][punct:(][punct:)] [keyword:as] T`},
+		{"midnight", "local as = x\nas(y)", "[keyword:local] as [operator:=] x\n[function:as][punct:(]y[punct:)]"},
 		// lua
 		{"lua", `local function f(a) return a ~= nil and #a end -- c`,
 			`[keyword:local] [keyword:function] [function:f][punct:(]a[punct:)] [keyword:return] a [operator:~=] [const:nil] [keyword:and] [operator:#]a [keyword:end] [comment:-- c]`},

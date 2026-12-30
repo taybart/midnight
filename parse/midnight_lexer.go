@@ -38,8 +38,8 @@ type midnightToken struct {
 	Type  midnightTokenType
 	Value string // decoded value for midnightStringContent
 	Line  int
-	// Byte offset just past the token in the source. For words and markup
-	// names, the token starts at End-len(Value) (see Symbols).
+	// Byte offset just past the token in the source. Words, symbols, and markup
+	// names start at End-len(Value) (see Symbols).
 	End int
 }
 
@@ -234,15 +234,15 @@ func (lx *midnightLexer) token() {
 	default:
 		for _, n := range []int{3, 2} {
 			if lx.pos+n <= len(lx.text) && midnightSymbols[lx.text[lx.pos:lx.pos+n]] {
-				lx.emit(midnightSymbol, lx.text[lx.pos:lx.pos+n], lx.line)
 				lx.mark(HlSymbol, n)
 				lx.pos += n
+				lx.emit(midnightSymbol, lx.text[lx.pos-n:lx.pos], lx.line)
 				return
 			}
 		}
-		lx.emit(midnightSymbol, string(c), lx.line)
 		lx.mark(HlSymbol, 1)
 		lx.pos++
+		lx.emit(midnightSymbol, string(c), lx.line)
 	}
 }
 
@@ -515,8 +515,8 @@ func (lx *midnightLexer) singleQuoteString() {
 		lx.emit(midnightStringContent, content.String(), lx.line)
 	}
 
-	lx.emit(midnightSingleQuote, "'", lx.line)
 	lx.pos++
+	lx.emit(midnightSingleQuote, "'", lx.line)
 }
 
 func (lx *midnightLexer) doubleQuoteString() {
@@ -558,8 +558,8 @@ func (lx *midnightLexer) doubleQuoteString() {
 	}
 
 	flush()
-	lx.emit(midnightDoubleQuote, "\"", lx.line)
 	lx.pos++
+	lx.emit(midnightDoubleQuote, "\"", lx.line)
 }
 
 func (lx *midnightLexer) blockString() {
@@ -646,14 +646,14 @@ func (lx *midnightLexer) interpolation() {
 			lx.throwEOF("unterminated interpolation")
 		case lx.peek(0) == '{':
 			braceDepth++
-			lx.emit(midnightSymbol, "{", lx.line)
 			lx.mark(HlSymbol, 1)
 			lx.pos++
+			lx.emit(midnightSymbol, "{", lx.line)
 		case lx.peek(0) == '}':
 			braceDepth--
-			lx.emit(midnightSymbol, "}", lx.line)
 			lx.mark(HlSymbol, 1)
 			lx.pos++
+			lx.emit(midnightSymbol, "}", lx.line)
 		case braceDepth == 0 && lx.peek(0) == ':' && lx.peek(1) == '%':
 			lx.formatSpec()
 		default:

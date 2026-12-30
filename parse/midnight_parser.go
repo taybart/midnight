@@ -120,6 +120,7 @@ type midnightParser struct {
 	syms     *Symbols
 	declIDs  []map[string]int
 	lastName int
+	types    *Types // nil unless collecting (see midnight_types.go)
 
 	// Names declared w/ `module` at the top level, in declaration order.
 	moduleNames []string
@@ -190,6 +191,7 @@ func ParseMidnightWithOptions(reader io.Reader, name string, opts MidnightOption
 	}
 
 	p := newMidnightParser(name, tokens, opts, pre)
+	p.types = opts.Types
 	if opts.Symbols != nil {
 		p.syms, p.declIDs = opts.Symbols, []map[string]int{{}}
 		defer p.linkSymbols()

@@ -214,7 +214,7 @@ func (p *midnightParser) inheritMetamethods(class, parent func(int) ast.Expr, li
 	}, line)
 }
 
-// classMember parses a field (`name = value`), the constructor (`new(...) {}`),
+// classMember parses a field (`name = value`, or `name: T`), the constructor (`new(...) {}`),
 // a method (`name(...) {}`), or a static function (`static name(...) {}`).
 func (p *midnightParser) classMember(class func(int) ast.Expr) (stmts []ast.Stmt, isNew bool) {
 	line := p.cur.Line
@@ -224,8 +224,8 @@ func (p *midnightParser) classMember(class func(int) ast.Expr) (stmts []ast.Stmt
 	// a method named static.
 	if name == "static" && p.cur.Type == midnightWord {
 		name = p.name()
-		if !p.is("(") {
-			if p.is("=") {
+		if !p.is("(") && !p.is("<") {
+			if p.is("=") || p.is(":") {
 				p.throw(p.cur.Line, "fields are already static (remove 'static')")
 			}
 			if p.cur.Type == midnightEOF {
@@ -240,6 +240,13 @@ func (p *midnightParser) classMember(class func(int) ast.Expr) (stmts []ast.Stmt
 		return []ast.Stmt{midnightLine(&ast.FuncDefStmt{Name: &ast.FuncName{Func: target}, Func: fn}, line)}, name == "new"
 	}
 
+	if p.is(":") {
+		p.annotation()
+		if !p.is("=") {
+			return nil, false // only declared (`name: T`), so there's nothing to do
+		}
+	}
+
 	if p.branch("=") {
 		exprs := []ast.Expr{p.expression(1)}
 		hoisted, exprs := p.hoistValues(exprs, line)
@@ -247,7 +254,7 @@ func (p *midnightParser) classMember(class func(int) ast.Expr) (stmts []ast.Stmt
 		return append(stmts, p.hoistBlock(hoisted, assign, line)), false
 	}
 
-	if !p.is("(") {
+	if !p.is("(") && !p.is("<") {
 		if p.cur.Type == midnightEOF {
 			p.throwEOF("unexpected eof (expected '(' or '=')")
 		}
@@ -283,7 +290,9 @@ func (p *midnightParser) classFunction(line int, setup []ast.Stmt) *ast.Function
 	defer p.functionBounds()()
 	p.declare("self", midnightScopeLocal)
 
+	p.typeParams()
 	parList, prelude := p.parameters()
+	p.returnAnnotation(false)
 	p.isVarargs = parList.HasVargs
 	body, lastLine := p.functionBlock()
 	p.isVarargs = oldIsVarargs

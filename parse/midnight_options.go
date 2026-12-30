@@ -40,6 +40,10 @@ type MidnightOptions struct {
 	// Symbols, when set, collects the file's declarations and references (see
 	// Symbols). It's filled in even when parsing fails, up to the error.
 	Symbols *Symbols
+
+	// Types, when set, collects the file's type annotations and declarations (see
+	// Types). They're parsed and dropped either way.
+	Types *Types
 }
 
 // SetMarkupFactory validates and sets MarkupFactory (ex. from a command line

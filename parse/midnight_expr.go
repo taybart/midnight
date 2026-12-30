@@ -275,7 +275,7 @@ func (p *midnightParser) terminalExpression() ast.Expr {
 
 	if _, ok := midnightSurroundEnds[p.cur.Value]; ok && !isArrowFunction && p.cur.Type == midnightSymbol {
 		_, pastIndex := p.lookPastSurround(p.index)
-		isArrowFunction = p.isArrow(pastIndex)
+		isArrowFunction = p.isArrowAfter(pastIndex)
 	}
 
 	switch {
@@ -336,7 +336,14 @@ func (p *midnightParser) expression(minPrec int) ast.Expr {
 		expr = p.terminalExpression()
 	}
 
-	for p.cur.Type == midnightSymbol {
+	for {
+		if minPrec <= midnightAsPrec && p.isAs() {
+			p.cast()
+			continue
+		}
+		if p.cur.Type != midnightSymbol {
+			break
+		}
 		op, ok := midnightBinops[p.cur.Value]
 		if !ok || op.prec < minPrec {
 			break

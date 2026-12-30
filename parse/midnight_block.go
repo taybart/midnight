@@ -92,6 +92,7 @@ func (p *midnightParser) forLoop() ast.Stmt {
 			declared = append(declared, name)
 			declaredToks = append(declaredToks, p.lastName)
 		}
+		p.annotation()
 	})
 
 	p.expect("in")

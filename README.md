@@ -52,8 +52,8 @@ integrations and CI).
 ## Language additions
 
 Besides Erde's syntax, Midnight has `match` statements, `if` / `match`
-expressions, `catch`, `const`, interpolation formats, markup elements, and
-classes.
+expressions, `catch`, `const`, interpolation formats, markup elements, classes,
+and type annotations.
 Scripts that use them only run on midnight (or as `midnight -c` output).
 
 ### `match`
@@ -386,6 +386,52 @@ Scopes:
 - `class` is a contextual keyword, so code that uses it as a name keeps
   working (`local class = 'x'`, `t.class`, markup `class="..."` attributes). It
   only starts a class when a name follows on the same line (`class Foo`).
+
+### Types
+
+Type annotations are optional, and erased: a file compiles to the same thing
+with and without them. Nothing checks them yet, so for now they're
+documentation that has to parse.
+
+```midnight
+type Todo = { id: number, title: string, note: string? }
+type Handler = (req: Request, ...: any) -> (number, string?)
+type Result<T> = { ok: true, value: T } | { ok: false, error: string }
+
+local count: number = 0
+const { a, b: c }: Config = require('config')      -- after the whole pattern
+local function find(todos: Todo[], id: number = 1): Todo? { ... }
+local add = (a: number, b: number): number -> a + b
+function first<T>(list: T[]): T? { return list[1] }
+for i, todo: Todo in ipairs(todos) { ... }
+local cfg = json.decode(s) as Config
+
+local class Animal {
+  name: string                                     -- declared, without a value
+  legs: number = 4
+  speak(): string { ... }
+}
+```
+
+| Type | |
+| --- | --- |
+| `string`, `number`, `boolean`, `nil`, `any`, `unknown`, `never` | builtin |
+| `'dark'`, `1`, `true` | one value |
+| `T?`, `T[]`, `A \| B` | optional, list, union |
+| `{ a: T, [K]: V }` | table |
+| `(a: T, U, ...: V) -> R` | function (parameter names are optional) |
+| `(A, B)`, `()` | what a function returns, when it isn't one value |
+| `Name`, `module.Name`, `Name<T>` | declared with `type`, or a class |
+
+- An arrow function that returns a function needs parentheses around the type:
+  `(a): ((b: B) -> C) -> body`.
+- `as` binds looser than arithmetic, and tighter than comparisons:
+  `a + b as number > 3` is `((a + b) as number) > 3`. In a `match` pattern, it
+  needs parentheses.
+- `type` and `as` are contextual keywords. `type` only declares when a name and
+  `=` or `<` follow (`type(x)` is still a call), and `as` is only a cast on the
+  same line as the value before it.
+- Arrow functions can't have type parameters (`<T>(x) -> x` is markup).
 
 ## Go API
 
