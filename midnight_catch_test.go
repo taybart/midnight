@@ -123,7 +123,8 @@ func TestMidnightCatchLowering(t *testing.T) {
 		{`local v = f() catch if a { 1 } else { 2 }`, 0},
 		{`f() catch {}`, 0},
 		{`f(x) catch e { log(e) }`, 0},
-		{`g(f() catch 0)`, 1},
+		{`g(f() catch 0)`, 0},
+		{`g(t.f() catch 0)`, 1},
 	} {
 		chunk, err := parse.ParseMidnight(strings.NewReader(c.source), "<string>")
 		if err != nil {

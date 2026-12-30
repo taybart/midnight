@@ -50,7 +50,8 @@ var midnightAssignmentOperators = map[string]bool{
 // once (ex. `a[f()] += 1` only calls `f` once).
 func (p *midnightParser) operatorAssignment(id *midnightChain, value ast.Expr, op string, line int) []ast.Stmt {
 	if id.chainLen == 0 {
-		return []ast.Stmt{midnightAssign(id.expr, p.binop(op, line, id.expr, value), line)}
+		hoisted, value := p.hoistExpr(p.binop(op, line, id.expr, value))
+		return []ast.Stmt{p.hoistBlock(hoisted, midnightAssign(id.expr, value, line), line)}
 	}
 
 	stmts := []ast.Stmt{}
@@ -58,18 +59,22 @@ func (p *midnightParser) operatorAssignment(id *midnightChain, value ast.Expr, o
 
 	if _, ok := base.(*ast.IdentExpr); !ok {
 		tmpName := p.newTmpName()
-		stmts = append(stmts, midnightLocal([]string{tmpName}, []ast.Expr{base}, line))
+		hoisted, value := p.hoistExpr(base)
+		stmts = append(append(stmts, hoisted...), midnightLocal([]string{tmpName}, []ast.Expr{value}, line))
 		base = midnightIdent(tmpName, line)
 	}
 
 	if _, ok := index.(ast.ConstExpr); !ok {
 		tmpName := p.newTmpName()
-		stmts = append(stmts, midnightLocal([]string{tmpName}, []ast.Expr{index}, line))
+		hoisted, value := p.hoistExpr(index)
+		stmts = append(append(stmts, hoisted...), midnightLocal([]string{tmpName}, []ast.Expr{value}, line))
 		index = midnightIdent(tmpName, line)
 	}
 
 	current := midnightAttr(base, index, line)
-	return append(stmts, midnightAssign(midnightAttr(base, index, line), p.binop(op, line, current, value), line))
+	hoisted, value := p.hoistExpr(p.binop(op, line, current, value))
+	stmts = append(stmts, hoisted...)
+	return append(stmts, midnightAssign(midnightAttr(base, index, line), value, line))
 }
 
 func (p *midnightParser) variableAssignment(first *midnightChain, line int) []ast.Stmt {
@@ -100,12 +105,9 @@ func (p *midnightParser) variableAssignment(first *midnightChain, line int) []as
 		for i, id := range ids {
 			lhs[i] = id.expr
 		}
+		hoisted, exprs := p.hoistAssignment(lhs, exprs, line)
 		assign := midnightLine(&ast.AssignStmt{Lhs: lhs, Rhs: exprs}, line)
-		if hoisted := p.hoistCond(exprs, line); hoisted != nil {
-			// scope the temporary local
-			return []ast.Stmt{midnightLine(&ast.DoBlockStmt{Stmts: append(hoisted, assign)}, line)}
-		}
-		return []ast.Stmt{assign}
+		return []ast.Stmt{p.hoistBlock(hoisted, assign, line)}
 	}
 
 	var stmts []ast.Stmt
@@ -121,7 +123,8 @@ func (p *midnightParser) variableAssignment(first *midnightChain, line int) []as
 			tmpNames[i] = p.newTmpName()
 		}
 
-		stmts = []ast.Stmt{midnightLocal(tmpNames, exprs, line)}
+		hoisted, exprs := p.hoistExprs(exprs)
+		stmts = append(hoisted, midnightLocal(tmpNames, exprs, line))
 		for i, id := range ids {
 			stmts = append(stmts, p.operatorAssignment(id, midnightIdent(tmpNames[i], opLine), op, opLine)...)
 		}
@@ -188,7 +191,8 @@ func (p *midnightParser) variableDeclaration(scope string, line int, isConst boo
 			exprs[i] = midnightFrozen(expr)
 		}
 	}
-	stmts := append([]ast.Stmt{}, p.hoistCond(exprs, line)...)
+	hoisted, exprs := p.hoistValues(exprs, line)
+	stmts, exprs := p.keepHoisted(hoisted, exprs, len(names), line)
 
 	if len(destructures) > 0 {
 		declared := []string{}
@@ -234,6 +238,9 @@ func (p *midnightParser) statement() []ast.Stmt {
 	line := p.cur.Line
 	var stmts []ast.Stmt
 
+	// (what's hoisted out of a statement is in scope until its end)
+	defer func(old int) { p.hoisted = old }(p.hoisted)
+
 	switch {
 	case p.cur.Type == midnightEOF:
 		p.throwEOF("unexpected eof")
@@ -268,9 +275,7 @@ func (p *midnightParser) statement() []ast.Stmt {
 	case p.is("for"):
 		stmts = []ast.Stmt{p.forLoop()}
 	case p.is("while"):
-		p.consume()
-		condition := p.headerExpression()
-		stmts = []ast.Stmt{p.closed(midnightLine(&ast.WhileStmt{Condition: condition, Stmts: p.loopBlock()}, line))}
+		stmts = []ast.Stmt{p.whileLoop()}
 	case p.is("repeat"):
 		p.consume()
 		body := p.loopBlock()
@@ -313,7 +318,8 @@ func (p *midnightParser) statement() []ast.Stmt {
 		if chain.isCall && p.isCatch() {
 			stmts = []ast.Stmt{p.catchStatement(chain.expr)}
 		} else if chain.isCall {
-			stmts = []ast.Stmt{midnightLine(&ast.FuncCallStmt{Expr: chain.expr}, line)}
+			hoisted, call := p.hoistExpr(chain.expr)
+			stmts = []ast.Stmt{p.hoistBlock(hoisted, midnightLine(&ast.FuncCallStmt{Expr: call}, line), line)}
 		} else {
 			stmts = p.variableAssignment(chain, line)
 		}

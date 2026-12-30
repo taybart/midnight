@@ -56,6 +56,7 @@ func (p *midnightParser) forLoop() ast.Stmt {
 		exprsLine := p.cur.Line
 		var exprs []ast.Expr
 		p.header(func() { exprs = p.expressionList() })
+		hoisted, exprs := p.hoistExprs(exprs)
 		if len(exprs) != 2 && len(exprs) != 3 {
 			p.throw(exprsLine, "invalid numeric for, expected 2-3 expressions, got %d", len(exprs))
 		}
@@ -69,7 +70,7 @@ func (p *midnightParser) forLoop() ast.Stmt {
 		if len(exprs) == 3 {
 			stmt.Step = exprs[2]
 		}
-		return p.closed(midnightLine(stmt, line))
+		return p.hoistBlock(hoisted, p.closed(midnightLine(stmt, line)), line)
 	}
 
 	names := []string{}
@@ -96,6 +97,7 @@ func (p *midnightParser) forLoop() ast.Stmt {
 	p.expect("in")
 	var exprs []ast.Expr
 	p.header(func() { exprs = p.expressionList() })
+	hoisted, exprs := p.hoistExprs(exprs)
 
 	p.pushScope()
 	for i, name := range declared {
@@ -104,21 +106,24 @@ func (p *midnightParser) forLoop() ast.Stmt {
 	stmts := append(prelude, p.loopBlock()...)
 	p.popScope()
 
-	return p.closed(midnightLine(&ast.GenericForStmt{Names: names, Exprs: exprs, Stmts: stmts}, line))
+	loop := p.closed(midnightLine(&ast.GenericForStmt{Names: names, Exprs: exprs, Stmts: stmts}, line))
+	return p.hoistBlock(hoisted, loop, line)
 }
 
 func (p *midnightParser) ifElse() ast.Stmt {
 	line := p.cur.Line
 	p.consume() // if
 
-	root := midnightLine(&ast.IfStmt{Condition: p.headerExpression(), Then: p.braceBlock(), Else: []ast.Stmt{}}, line)
+	hoisted, condition := p.hoistExpr(p.headerExpression())
+	root := midnightLine(&ast.IfStmt{Condition: condition, Then: p.braceBlock(), Else: []ast.Stmt{}}, line)
 	last := root
 
 	for p.is("elseif") {
 		elseifLine := p.cur.Line
 		p.consume()
-		elseif := midnightLine(&ast.IfStmt{Condition: p.headerExpression(), Then: p.braceBlock(), Else: []ast.Stmt{}}, elseifLine)
-		last.Else = []ast.Stmt{elseif}
+		hoisted, condition := p.hoistExpr(p.headerExpression())
+		elseif := midnightLine(&ast.IfStmt{Condition: condition, Then: p.braceBlock(), Else: []ast.Stmt{}}, elseifLine)
+		last.Else = append(hoisted, elseif)
 		last = elseif
 	}
 
@@ -129,7 +134,31 @@ func (p *midnightParser) ifElse() ast.Stmt {
 		last.Else = p.braceBlock()
 	}
 
-	return p.closed(root)
+	return p.hoistBlock(hoisted, p.closed(root), line)
+}
+
+// whileLoop parses `while c { ... }`. A condition with something to hoist out of
+// it is checked in the loop, since it's evaluated each time:
+//
+//	while true do
+//	  do <hoisted> if not c then break end end
+//	  ...
+//	end
+func (p *midnightParser) whileLoop() ast.Stmt {
+	line := p.cur.Line
+	p.consume() // while
+
+	hoisted, condition := p.hoistExpr(p.headerExpression())
+	if len(hoisted) == 0 {
+		return p.closed(midnightLine(&ast.WhileStmt{Condition: condition, Stmts: p.loopBlock()}, line))
+	}
+	check := p.hoistBlock(hoisted, midnightLine(&ast.IfStmt{
+		Condition: midnightLine(&ast.UnaryNotOpExpr{Expr: condition}, line),
+		Then:      []ast.Stmt{midnightLine(&ast.BreakStmt{}, line)},
+		Else:      []ast.Stmt{},
+	}, line), line)
+	body := append([]ast.Stmt{check}, p.loopBlock()...)
+	return p.closed(midnightLine(&ast.WhileStmt{Condition: midnightLine(&ast.TrueExpr{}, line), Stmts: body}, line))
 }
 
 // isMatchStatement checks for a match statement. `match` is a
@@ -171,7 +200,8 @@ func (p *midnightParser) matchStatement() ast.Stmt {
 
 	subjectName := p.newTmpName()
 	subject := midnightIdent(subjectName, line)
-	stmts := []ast.Stmt{midnightLocal([]string{subjectName}, []ast.Expr{p.headerExpression()}, line)}
+	stmts, value := p.hoistExpr(p.headerExpression())
+	stmts = append(stmts, midnightLocal([]string{subjectName}, []ast.Expr{value}, line))
 
 	var root, last *ast.IfStmt
 	var fallback []ast.Stmt
@@ -188,6 +218,10 @@ func (p *midnightParser) matchStatement() ast.Stmt {
 
 		armLine := p.cur.Line
 		condition := p.matchArmCondition(subject)
+		var hoisted []ast.Stmt
+		if condition != nil {
+			hoisted, condition = p.hoistExpr(condition)
+		}
 		body := p.braceBlock()
 		p.branch(",")
 
@@ -200,8 +234,9 @@ func (p *midnightParser) matchStatement() ast.Stmt {
 		arm.SetLastLine(p.prevLine())
 		if root == nil {
 			root = arm
+			stmts = append(stmts, hoisted...)
 		} else {
-			last.Else = []ast.Stmt{arm}
+			last.Else = append(hoisted, arm)
 		}
 		last = arm
 	}

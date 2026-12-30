@@ -79,6 +79,7 @@ func (p *midnightParser) returnStmt() ast.Stmt {
 func (p *midnightParser) parameters() (*ast.ParList, []ast.Stmt) {
 	parList := &ast.ParList{Names: []string{}}
 	prelude := []ast.Stmt{}
+	p.isVarargs = false // (`...` in a default isn't the enclosing function's)
 
 	p.surroundList("(", ")", true, func() {
 		line := p.cur.Line
@@ -111,7 +112,7 @@ func (p *midnightParser) parameters() (*ast.ParList, []ast.Stmt) {
 		parList.Names = append(parList.Names, name)
 
 		if p.branch("=") {
-			prelude = append(prelude, midnightDefault(midnightIdent(name, line), p.expression(1), line))
+			prelude = append(prelude, p.defaultValue(midnightIdent(name, line), p.expression(1), line))
 		}
 
 		if destructure != nil {
@@ -141,8 +142,7 @@ func (p *midnightParser) arrowFunction() ast.Expr {
 	line := p.cur.Line
 	oldIsVarargs := p.isVarargs
 
-	p.pushScope()
-	defer p.popScope()
+	defer p.functionBounds()()
 
 	var parList *ast.ParList
 	var prelude []ast.Stmt
@@ -211,8 +211,7 @@ func (p *midnightParser) arrowFunction() ast.Expr {
 func (p *midnightParser) functionBody(line int) *ast.FunctionExpr {
 	oldIsVarargs := p.isVarargs
 
-	p.pushScope()
-	defer p.popScope()
+	defer p.functionBounds()()
 
 	parList, prelude := p.parameters()
 	p.isVarargs = parList.HasVargs

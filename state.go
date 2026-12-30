@@ -746,17 +746,9 @@ func (ls *LState) printCallStack() {
 	println("-------------------------")
 }
 
-func (ls *LState) closeAllUpvalues() { // +inline-start
-	for cf := ls.currentFrame; cf != nil; cf = cf.Parent {
-		if !cf.Fn.IsG {
-			ls.closeUpvalues(cf.LocalBase)
-		}
-	}
-} // +inline-end
-
 func (ls *LState) raiseError(level int, format string, args ...interface{}) {
 	if !ls.hasErrorFunc {
-		ls.closeAllUpvalues()
+		ls.closeUpvalues(ls.protectedBase)
 	}
 	message := format
 	if len(args) > 0 {
@@ -1803,7 +1795,7 @@ func (ls *LState) Error(lv LValue, level int) {
 		ls.raiseError(level, "%s", string(str))
 	} else {
 		if !ls.hasErrorFunc {
-			ls.closeAllUpvalues()
+			ls.closeUpvalues(ls.protectedBase)
 		}
 		ls.Push(lv)
 		ls.Panic(ls)
@@ -2099,12 +2091,15 @@ func (ls *LState) PCall(nargs, nret int, errfunc *LFunction) (err error) {
 	base := ls.reg.Top() - nargs - 1
 	oldpanic := ls.Panic
 	ls.Panic = panicWithoutTraceback
+	oldbase := ls.protectedBase
+	ls.protectedBase = base
 	if errfunc != nil {
 		ls.hasErrorFunc = true
 	}
 	defer func() {
 		ls.Panic = oldpanic
 		ls.hasErrorFunc = false
+		ls.protectedBase = oldbase
 		rcv := recover()
 		if rcv != nil {
 			if _, ok := rcv.(*ApiError); !ok {
@@ -2146,6 +2141,7 @@ func (ls *LState) PCall(nargs, nret int, errfunc *LFunction) (err error) {
 			} else if len(err.(*ApiError).StackTrace) == 0 {
 				err.(*ApiError).StackTrace = ls.stackTrace(0)
 			}
+			ls.closeUpvalues(base)
 			ls.stack.SetSp(sp)
 			ls.currentFrame = ls.stack.Last()
 			ls.reg.SetTop(base)

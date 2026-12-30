@@ -70,13 +70,15 @@ func midnightLocal(names []string, exprs []ast.Expr, line int) *ast.LocalAssignS
 	return midnightLine(&ast.LocalAssignStmt{Names: names, Exprs: exprs}, line)
 }
 
-// midnightDefault compiles `if target == nil { target = value }`.
-func midnightDefault(target, value ast.Expr, line int) *ast.IfStmt {
+// defaultValue compiles `if target == nil { target = value }`.
+func (p *midnightParser) defaultValue(target, value ast.Expr, line int) *ast.IfStmt {
 	condition := midnightLine(&ast.RelationalOpExpr{Operator: "==", Lhs: target, Rhs: midnightLine(&ast.NilExpr{}, line)}, line)
 	return midnightLine(&ast.IfStmt{
 		Condition: condition,
-		Then:      []ast.Stmt{midnightAssign(target, value, line)},
-		Else:      []ast.Stmt{},
+		Then: p.lowerValue(value, line, func(value ast.Expr, line int) ast.Stmt {
+			return midnightAssign(target, value, line)
+		}),
+		Else: []ast.Stmt{},
 	}, line)
 }
 

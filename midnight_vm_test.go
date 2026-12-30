@@ -164,3 +164,154 @@ func TestVMSharedProto(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// Assigning a call to a function's last parameter, and closures in a function's
+// last register.
+func TestMidnightCallIntoParameter(t *testing.T) {
+	L := NewState()
+	defer L.Close()
+	if err := L.DoString(`
+		local function half(n) n = (math.floor(n / 2)) return n end
+		assert(half(10) == 5)
+		local function name(v) v = (type(v)) return v end
+		assert(name(1) == 'number')
+		local function default(a, b) if b == nil then b = (type(a)) end return b end
+		assert(default(1) == 'number' and default(1, 'x') == 'x')
+		local function upper(s) s = (s:upper()) return s end
+		assert(upper('q') == 'Q')
+		local function outer(x)
+			local function inner(a, b)
+				if b == nil then b = ((function() if x > 1 then return x else return 0 end end)()) end
+				return b
+			end
+			return inner(1)
+		end
+		assert(outer(7) == 7)
+	`); err != nil {
+		t.Error(err)
+	}
+}
+
+// An error only closes the upvalues of the functions it ends.
+func TestMidnightPCallUpvalues(t *testing.T) {
+	L := NewState()
+	defer L.Close()
+	if err := L.DoString(`
+		for name, protect in pairs({
+			pcall = function(f) return pcall(f) end,
+			xpcall = function(f) return xpcall(f, function(e) return e end) end,
+			nested = function(f) return pcall(function() pcall(error, 'inner') f() end) end,
+			table = function(f) return pcall(function() pcall(error, {}) f() end) end,
+		}) do
+			local x = 1
+			local bump = function() x = x + 1 return x end
+			local get
+			assert(not protect(function()
+				local y = 1
+				get = function() y = y + 1 return y end
+				bump()
+				error('e')
+			end), name)
+			bump()
+			assert(x == 3, name)
+			x = 10
+			assert(bump() == 11, name)
+			-- (what the failed function made still works, and its registers are reused)
+			local a, b, c, d, e = 0, 0, 0, 0, 0
+			assert(get() == 2 and get() == 3 and a + b + c + d + e == 0, name)
+		end
+	`); err != nil {
+		t.Error(err)
+	}
+}
+
+// A jump closes the captured locals it leaves the scope of, and no others.
+func TestMidnightJumpUpvalues(t *testing.T) {
+	for _, tt := range []struct{ name, source string }{
+		{"continue", `
+			local n = 0
+			local add = (v) -> { n += v }
+			for i = 1, 4 {
+				if i % 2 == 0 { continue }
+				add(i)
+			}
+			add(100)
+			assert(n == 104, n)
+		`},
+		{"continue, the loop's own locals", `
+			local fs = {}
+			for i = 1, 3 {
+				local v = i * 10
+				fs[i] = () -> { v += 1; return v }
+				if i < 9 { continue }
+				v = 0
+			}
+			assert(fs[1]() == 11 && fs[2]() == 21 && fs[3]() == 31 && fs[1]() == 12)
+		`},
+		{"break out of a nested block", `
+			local f
+			for i = 1, 3 {
+				if i == 2 {
+					local x = 5
+					f = () -> x
+					break
+				}
+			}
+			local a, b, c, d, e, g = 1, 2, 3, 4, 6, 7
+			assert(f() == 5, f())
+		`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			L := NewState()
+			defer L.Close()
+			if err := L.DoMidnightString(tt.source); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+
+	for _, tt := range []struct{ name, source string }{
+		{"goto backward", `
+			local fs, i = {}, 0
+			::top::
+			local v = i
+			fs[#fs + 1] = function() return v end
+			i = i + 1
+			if i < 3 then goto top end
+			v = 9
+			assert(fs[1]() == 0 and fs[2]() == 1 and fs[3]() == 9)
+		`},
+		{"break before the capture in the source", `
+			local f
+			for i = 1, 3 do
+				local x = i
+				::again::
+				if f then break end
+				f = function() return x end
+				goto again
+			end
+			local a, b, c, d, e, g = 11, 12, 13, 14, 16, 17
+			assert(f() == 1, f())
+		`},
+		{"goto in repeat", `
+			local n = 0
+			repeat
+				local x = n
+				local bump = function() x = x + 1 end
+				if n < 5 then goto continue end
+				::continue::
+				bump()
+				n = n + 1
+			until x >= 3
+			assert(n == 3, n)
+		`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			L := NewState()
+			defer L.Close()
+			if err := L.DoString(tt.source); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}

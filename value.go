@@ -223,9 +223,13 @@ type LState struct {
 	wrapped      bool
 	uvcache      *Upvalue
 	hasErrorFunc bool
-	mainLoop     func(*LState, *callFrame)
-	ctx          context.Context
-	ctxCancelFn  context.CancelFunc
+	// midnight: the first register of the innermost PCall (0 outside of one). An
+	// error only closes the upvalues from there on: the functions below it keep
+	// running, and share their locals with their closures.
+	protectedBase int
+	mainLoop      func(*LState, *callFrame)
+	ctx           context.Context
+	ctxCancelFn   context.CancelFunc
 }
 
 func (ls *LState) String() string   { return fmt.Sprintf("thread: %p", ls) }

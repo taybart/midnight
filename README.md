@@ -131,10 +131,22 @@ or `false` (`if admin { title } else { 'member' }` is `title`, nil or not).
   local label = tmp
   ```
 
-  Anywhere else (ex. an argument, a table field, a markup child), the if
-  chain is in a function that's called right away, which allocates a closure
-  each time it runs. In a hot loop, prefer a local:
-  `local label = if ... ; f(label)`.
+  Inside of another expression (ex. an argument, a table field, a markup
+  child), it's hoisted to a local before the statement:
+
+  ```lua
+  -- f(x, if c { a } else { b })
+  local tmp
+  if c then tmp = a else tmp = b end
+  f(x, tmp)
+  ```
+
+  What comes before it is saved to a local too when the order matters, so
+  everything is still evaluated in order. The exceptions are the condition of
+  a `repeat` loop, an attribute next to a spread (`<a {...props} b={if ...}>`),
+  and a statement that would need too many locals (more than 40, or 140 in the
+  function). There, the if chain is in a function that's called right away,
+  which allocates a closure each time it runs, and which LuaJIT can't compile.
 - At the start of a statement, `if` / `match` are still statements.
 - `match` is still a name where it can be one: it's a match expression only
   when its subject starts on the same line and is followed by `{` and an arm
@@ -179,9 +191,8 @@ local data = tmp
 - Statements in the handler run in the enclosing function, so `return`
   returns from it, and `break` / `continue` apply to the enclosing loop. So
   a handler w/ statements only works as the (first) value of a declaration,
-  assignment, or return. Anywhere else (ex. an argument), a catch is in a
-  function that's called right away, like an [if / match
-  expression](#if--match-expressions), so only a value works there.
+  assignment, or return. Anywhere else (ex. an argument), only a value works.
+  It's lowered like an [if / match expression](#if--match-expressions).
 - There's no way to drop the error by accident: ignoring it is `catch nil`
   (or `catch {}` as a statement).
 - `catch` binds looser than any operator, so `a + f() catch 0` protects

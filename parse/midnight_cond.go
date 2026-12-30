@@ -23,9 +23,10 @@ import (
 //	local tmp; if c then tmp = a else tmp = b end; local x = tmp
 //
 // (through a temporary, so `local x = if c { x } ...` still means the outer
-// x.) Anywhere else, the if chain is in a function that's called right away:
+// x.) Inside of another expression, it's hoisted into a local before the
+// statement (see midnight_hoist.go). Where it can't be, the if chain is in a
+// function that's called right away:
 //
-//	f(if c { a } else { b })
 //	f((function() if c then return a else return b end end)())
 
 // midnightCond is a parsed `if` / `match` expression.
@@ -250,12 +251,16 @@ func (p *midnightParser) lowerableExpr(l midnightLowerable, line int) ast.Expr {
 }
 
 // lowerValue hands value to target. An if / match / catch expression is
-// lowered into the target (so nesting doesn't add functions).
+// lowered into the target (so nesting doesn't add functions), and ones inside
+// of value are hoisted. The statements need a block of their own.
 func (p *midnightParser) lowerValue(value ast.Expr, line int, target midnightTarget) []ast.Stmt {
 	if l, ok := p.lowered[value]; ok {
 		return l.lower(p, target)
 	}
-	return []ast.Stmt{target(value, line)}
+	old := p.hoisted
+	stmts, value := p.hoistExpr(value)
+	p.hoisted = old
+	return append(stmts, target(value, line))
 }
 
 // midnightCondReturn is the target that returns the value.
@@ -270,38 +275,48 @@ func (p *midnightParser) lowerCond(cond *midnightCond, target midnightTarget) []
 		return p.lowerValue(value, line, target)
 	}
 
-	var stmts []ast.Stmt
+	old := p.hoisted
+	defer func() { p.hoisted = old }()
+
+	var stmts, subjectStmts []ast.Stmt
+	subject := cond.subject
+	if subject != nil {
+		subjectStmts, subject = p.hoistExpr(subject)
+	}
 	if len(cond.arms) == 0 { // `match s { _ => { x } }`
 		stmts = branch(cond.fallback, cond.line)
 	} else {
 		var root, last *ast.IfStmt
 		for _, arm := range cond.arms {
-			stmt := midnightLine(&ast.IfStmt{Condition: arm.condition, Then: branch(arm.value, arm.line), Else: []ast.Stmt{}}, arm.line)
+			hoisted, condition := p.hoistExpr(arm.condition)
+			stmt := midnightLine(&ast.IfStmt{Condition: condition, Then: branch(arm.value, arm.line), Else: []ast.Stmt{}}, arm.line)
 			if root == nil {
-				root = stmt
+				root, stmts = stmt, append(hoisted, stmt)
 			} else {
-				last.Else = []ast.Stmt{stmt}
+				last.Else = append(hoisted, stmt)
 			}
 			last = stmt
 		}
 		last.Else = branch(cond.fallback, cond.line)
 		root.SetLastLine(p.prevLine())
-		stmts = []ast.Stmt{root}
 	}
 
 	if cond.subject != nil {
-		subject := midnightLocal([]string{cond.subjectName}, []ast.Expr{cond.subject}, cond.line)
-		block := midnightLine(&ast.DoBlockStmt{Stmts: append([]ast.Stmt{subject}, stmts...)}, cond.line)
+		subjectStmts = append(subjectStmts, midnightLocal([]string{cond.subjectName}, []ast.Expr{subject}, cond.line))
+		block := midnightLine(&ast.DoBlockStmt{Stmts: append(subjectStmts, stmts...)}, cond.line)
 		block.SetLastLine(p.prevLine())
 		return []ast.Stmt{block}
+	}
+	if len(stmts) > 1 { // (a block for what was hoisted)
+		return []ast.Stmt{p.closed(midnightLine(&ast.DoBlockStmt{Stmts: stmts}, cond.line))}
 	}
 	return stmts
 }
 
 // hoistCond lowers exprs[0] to statements when it's an if / match / catch
 // expression: it returns the statements that compute it into a local, and
-// replaces it w/ that local. (Only the first expression: hoisting a later one
-// would change the order the expressions are evaluated in.)
+// replaces it with that local. (Only the first expression, which nothing is
+// evaluated before. See hoistExprs for the others.)
 func (p *midnightParser) hoistCond(exprs []ast.Expr, line int) []ast.Stmt {
 	if len(exprs) == 0 {
 		return nil
@@ -311,6 +326,7 @@ func (p *midnightParser) hoistCond(exprs []ast.Expr, line int) []ast.Stmt {
 		return nil
 	}
 	tmp := p.newTmpName()
+	p.hoisted++
 	stmts := []ast.Stmt{midnightLocal([]string{tmp}, nil, line)}
 	stmts = append(stmts, p.hoist(l, func(value ast.Expr, line int) ast.Stmt {
 		return midnightAssign(midnightIdent(tmp, line), value, line)
@@ -330,14 +346,18 @@ func (p *midnightParser) hoist(l midnightLowerable, target midnightTarget) []ast
 }
 
 // returnCond lowers `return <if / match / catch expression>` to statements
-// that return its value, or returns nil.
+// that return its value (and hoists ones inside of the values), or returns nil.
 func (p *midnightParser) returnCond(exprs []ast.Expr, line int) ast.Stmt {
-	if len(exprs) != 1 {
-		return nil
+	var l midnightLowerable
+	if len(exprs) == 1 {
+		l = p.lowered[exprs[0]]
 	}
-	l, ok := p.lowered[exprs[0]]
-	if !ok {
-		return nil
+	if l == nil {
+		hoisted, exprs := p.hoistExprs(exprs)
+		if len(hoisted) == 0 {
+			return nil
+		}
+		return p.hoistBlock(hoisted, midnightLine(&ast.ReturnStmt{Exprs: exprs}, line), line)
 	}
 	stmts := p.hoist(l, midnightCondReturn)
 	if len(stmts) == 1 {

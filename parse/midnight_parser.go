@@ -93,6 +93,9 @@ type midnightParser struct {
 	// so they can be lowered to statements where they're used (see
 	// midnight_cond.go).
 	lowered map[ast.Expr]midnightLowerable
+	// Locals added by hoisting that aren't in scopes (see midnight_hoist.go), and
+	// the index in scopes of the current function's first.
+	hoisted, functionScope int
 	// Lowering into a target in the enclosing function (see hoist).
 	hoisting bool
 	// catch expressions whose handler exits (`catch e { return nil, e }`),
@@ -379,6 +382,18 @@ func (p *midnightParser) popScope() {
 	p.consts = p.consts[:len(p.consts)-1]
 	if p.syms != nil {
 		p.declIDs = p.declIDs[:len(p.declIDs)-1]
+	}
+}
+
+// functionBounds starts the scope of a function's parameters and body. The
+// returned function ends it.
+func (p *midnightParser) functionBounds() func() {
+	oldScope, oldHoisted := p.functionScope, p.hoisted
+	p.functionScope, p.hoisted = len(p.scopes), 0
+	p.pushScope()
+	return func() {
+		p.popScope()
+		p.functionScope, p.hoisted = oldScope, oldHoisted
 	}
 }
 

@@ -242,8 +242,9 @@ func (p *midnightParser) classMember(class func(int) ast.Expr) (stmts []ast.Stmt
 
 	if p.branch("=") {
 		exprs := []ast.Expr{p.expression(1)}
-		stmts = append(stmts, p.hoistCond(exprs, line)...)
-		return append(stmts, midnightAssign(midnightAttr(class(line), midnightString(name, line), line), exprs[0], line)), false
+		hoisted, exprs := p.hoistValues(exprs, line)
+		assign := midnightAssign(midnightAttr(class(line), midnightString(name, line), line), exprs[0], line)
+		return append(stmts, p.hoistBlock(hoisted, assign, line)), false
 	}
 
 	if !p.is("(") {
@@ -279,8 +280,7 @@ func (p *midnightParser) classMember(class func(int) ast.Expr) (stmts []ast.Stmt
 func (p *midnightParser) classFunction(line int, setup []ast.Stmt) *ast.FunctionExpr {
 	oldIsVarargs := p.isVarargs
 
-	p.pushScope()
-	defer p.popScope()
+	defer p.functionBounds()()
 	p.declare("self", midnightScopeLocal)
 
 	parList, prelude := p.parameters()
