@@ -29,6 +29,8 @@ type Item struct {
 	Insert string
 	Kind   ItemKind
 	Type   Type // or nil
+	// Written after `.`, but a method: `value:name`.
+	NeedsColon bool
 	// Where it's defined. File is nil when that isn't known.
 	File  *File
 	Start int
@@ -92,7 +94,14 @@ func (f *File) Complete() []Item {
 	}
 	switch c.Kind {
 	case parse.CursorField, parse.CursorMethod:
-		return memberItems(f.expr(c.Object), c.Kind == parse.CursorMethod)
+		object := f.expr(c.Object)
+		items := memberItems(object, c.Kind == parse.CursorMethod)
+		if c.Kind == parse.CursorField {
+			for i := range items {
+				items[i].NeedsColon = needsColon(object, items[i])
+			}
+		}
+		return items
 	case parse.CursorType:
 		return f.completeType(c.Module)
 	}
@@ -116,6 +125,28 @@ func memberItem(m *Member) Item {
 		item.Kind = ItemFunction
 	}
 	return item
+}
+
+// needsColon reports whether a function of object takes it as `self`. Not for a
+// class (`Animal.speak(pet)`), or a function that only could (`t.f(x)`).
+func needsColon(object Type, item Item) bool {
+	for _, part := range partsOf(withoutNil(object)) {
+		switch t := expand(part).(type) {
+		case *Instance, *Table:
+			fn := funcOf(item.Type)
+			if item.Kind != ItemMethod && (fn == nil || len(fn.Params) == 0 || fn.Params[0].Name != "self") {
+				return false
+			}
+		case *Basic, *Literal: // (`string.upper(s: string)` is a method of strings)
+			fn := funcOf(item.Type)
+			if fn == nil || len(fn.Params) == 0 || !canBe(t, fn.Params[0].Type, 0) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // memberItems returns the fields of t (or for isMethod, after `:`, the ones that

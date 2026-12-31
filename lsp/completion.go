@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/taybart/midnight/parse"
 	"github.com/taybart/midnight/types"
@@ -28,6 +29,8 @@ type completionItem struct {
 	FilterText    string            `json:"filterText,omitempty"`
 	InsertText    string            `json:"insertText,omitempty"`
 	TextEdit      *textEdit         `json:"textEdit,omitempty"`
+	// Made along with it, somewhere else.
+	AdditionalTextEdits []textEdit `json:"additionalTextEdits,omitempty"`
 	// Its index in Server.completed.
 	Data *int `json:"data,omitempty"`
 }
@@ -157,6 +160,9 @@ func (s *Server) completion(p textDocumentPositionParams) []completionItem {
 			c.Detail = item.Type.String()
 			c.LabelDetails = map[string]string{"description": shorten(c.Detail)}
 		}
+		if dot := dotBefore(f.text, offset); item.NeedsColon && dot >= 0 {
+			c.AdditionalTextEdits = []textEdit{{Range: toRange(f.text, dot, dot+1, s.encoding), NewText: ":"}}
+		}
 		if item.File != nil {
 			c.Data = &i
 		}
@@ -285,4 +291,16 @@ func hasModules(dir string) bool {
 		}
 	}
 	return false
+}
+
+// dotBefore returns where the `.` before the name at offset is, or -1. It's also
+// -1 when the field is being set (`pet.speak = ...`), which only `.` can do.
+func dotBefore(text string, offset int) int {
+	isWord := func(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
+	before := strings.TrimRightFunc(text[:offset], isWord)
+	after := strings.TrimLeft(strings.TrimLeftFunc(text[offset:], isWord), " \t")
+	if !strings.HasSuffix(before, ".") || strings.HasPrefix(after, "=") && !strings.HasPrefix(after, "==") {
+		return -1
+	}
+	return len(before) - 1
 }

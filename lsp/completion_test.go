@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,5 +88,69 @@ func TestDefinitionOfFieldInAnotherFile(t *testing.T) {
 	}
 	if uriToPath(locs[0].URI) != util || locs[0].Range.Start != at(t, text, "name", 0, 0, encodingUTF8) {
 		t.Errorf("got %+v", locs[0])
+	}
+}
+
+// A method completed after `.` changes it to `:`.
+func TestCompleteMethodAfterDot(t *testing.T) {
+	const prelude = `local class Animal {
+  name: string
+  speak(): string { return self.name }
+  static of(name: string): Animal { return Animal.new(name) }
+}
+local class Dog : Animal {}
+local pet = Animal.new('x')
+local maybe = pet as Animal?
+local dog = Dog.new('x')
+local t = { run = (self) -> 1, add = (a) -> a }
+`
+	for _, test := range []struct {
+		src, label string // (the cursor is at `|`)
+		want       bool
+	}{
+		{"pet.|", "speak", true},
+		{"pet.sp|", "speak", true},
+		{"pet.sp|()", "speak", true},
+		{"print('é', pet.sp|)", "speak", true},
+		{"dog.|", "speak", true},
+		{"maybe.|", "speak", true},
+		{"t.|", "run", true},
+		{"('a').|", "upper", true},
+		{"pet.name.|", "upper", true},
+		{"pet.|", "name", false},
+		{"pet:|", "speak", false},
+		{"pet.sp| = 1", "speak", false},
+		{"pet.sp| == 1", "speak", true},
+		{"Animal.|", "speak", false},
+		{"Animal.|", "of", false},
+		{"t.|", "add", false},
+		{"string.|", "upper", false},
+	} {
+		text := prelude + test.src
+		offset := strings.Index(text, "|")
+		text = text[:offset] + text[offset+1:]
+		root := t.TempDir()
+		path := filepath.Join(root, "main.mn")
+		s := newServer(io.Discard, io.Discard)
+		s.root, s.encoding = root, encodingUTF16
+		s.docs[path] = text
+		items := s.completion(textDocumentPositionParams{
+			TextDocument: textDocumentIdentifier{URI: pathToURI(path)},
+			Position:     toRange(text, offset, offset, s.encoding).Start,
+		})
+		i := slices.IndexFunc(items, func(c completionItem) bool { return c.Label == test.label })
+		if i < 0 {
+			t.Errorf("%s: no %s", test.src, test.label)
+			continue
+		}
+		edits := items[i].AdditionalTextEdits
+		if (len(edits) > 0) != test.want {
+			t.Errorf("%s: %s: got edits %+v", test.src, test.label, edits)
+		} else if test.want {
+			dot := strings.LastIndex(text[:offset], ".")
+			if want := toRange(text, dot, dot+1, s.encoding); edits[0].Range != want || edits[0].NewText != ":" {
+				t.Errorf("%s: %s: got edits %+v, want at %+v", test.src, test.label, edits, want)
+			}
+		}
 	}
 }
