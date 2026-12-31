@@ -755,7 +755,9 @@ func (ls *LState) raiseError(level int, format string, args ...interface{}) {
 		message = fmt.Sprintf(format, args...)
 	}
 	if level > 0 {
-		message = fmt.Sprintf("%v %v", ls.where(level-1, true), message)
+		if where := ls.where(level-1, true); where != "" { // midnight
+			message = where + " " + message
+		}
 	}
 	if ls.reg.IsFull() {
 		// if the registry is full then it won't be possible to push a value, in this case, force a larger size
@@ -795,7 +797,7 @@ func (ls *LState) where(level int, skipg bool) string {
 	proto := cf.Fn.Proto
 	sourcename := "[G]"
 	if proto != nil {
-		sourcename = proto.SourceName
+		sourcename = chunkName(proto.SourceName)
 	} else if skipg {
 		return ls.where(level+1, skipg)
 	}
@@ -804,6 +806,15 @@ func (ls *LState) where(level int, skipg bool) string {
 		line = fmt.Sprintf("%v:", proto.DbgSourcePositions[cf.Pc-1])
 	}
 	return fmt.Sprintf("%v:%v", sourcename, line)
+}
+
+// chunkName returns the name of a chunk for a message: loadstring(s, "=name") and
+// loadstring(s, "@file") are how Lua marks one that isn't the source itself.
+func chunkName(name string) string {
+	if len(name) > 0 && (name[0] == '=' || name[0] == '@') {
+		return name[1:]
+	}
+	return name
 }
 
 func (ls *LState) stackTrace(level int) string {
@@ -866,20 +877,20 @@ func (ls *LState) frameFuncName(fr *callFrame) (string, bool) {
 			if call.Pc == pc {
 				name := call.Name
 				if (name == "?" || fr.TailCall > 0) && !fr.Fn.IsG {
-					name = fmt.Sprintf("<%v:%v>", fr.Fn.Proto.SourceName, fr.Fn.Proto.LineDefined)
+					name = fmt.Sprintf("<%v:%v>", chunkName(fr.Fn.Proto.SourceName), fr.Fn.Proto.LineDefined)
 				}
 				return name, false
 			}
 		}
 	}
 	if !fr.Fn.IsG {
-		return fmt.Sprintf("<%v:%v>", fr.Fn.Proto.SourceName, fr.Fn.Proto.LineDefined), false
+		return fmt.Sprintf("<%v:%v>", chunkName(fr.Fn.Proto.SourceName), fr.Fn.Proto.LineDefined), false
 	}
 	return "(anonymous)", false
 }
 
 func (ls *LState) isStarted() bool {
-	return ls.currentFrame != nil
+	return ls.currentFrame != nil || ls.yielded // (it can yield with `return coroutine.yield()`)
 }
 
 func (ls *LState) kill() {
@@ -1300,6 +1311,7 @@ func (ls *LState) callR(nargs, nret, rbase int) {
 		Parent:     ls.currentFrame,
 		TailCall:   0,
 	}, lv, meta)
+	ls.nested++ // (PCall and threadRun set it back after an error)
 	if ls.G.MainThread == nil {
 		ls.G.MainThread = ls
 		ls.G.CurrentThread = ls
@@ -1307,6 +1319,7 @@ func (ls *LState) callR(nargs, nret, rbase int) {
 	} else {
 		ls.mainLoop(ls, ls.currentFrame)
 	}
+	ls.nested--
 	if nret != MultRet {
 		ls.reg.SetTop(rbase + nret)
 	}
@@ -2089,6 +2102,7 @@ func (ls *LState) PCall(nargs, nret int, errfunc *LFunction) (err error) {
 	err = nil
 	sp := ls.stack.Sp()
 	base := ls.reg.Top() - nargs - 1
+	nested := ls.nested
 	oldpanic := ls.Panic
 	ls.Panic = panicWithoutTraceback
 	oldbase := ls.protectedBase
@@ -2100,6 +2114,7 @@ func (ls *LState) PCall(nargs, nret int, errfunc *LFunction) (err error) {
 		ls.Panic = oldpanic
 		ls.hasErrorFunc = false
 		ls.protectedBase = oldbase
+		ls.nested = nested
 		rcv := recover()
 		if rcv != nil {
 			if _, ok := rcv.(*ApiError); !ok {
@@ -2240,6 +2255,9 @@ func (ls *LState) Resume(th *LState, fn *LFunction, args ...LValue) (ResumeState
 	if ls.G.CurrentThread == th {
 		return ResumeError, newApiErrorS(ApiErrorRun, "can not resume a running thread"), nil
 	}
+	if th.Parent != nil {
+		return ResumeError, newApiErrorS(ApiErrorRun, "can not resume a normal thread"), nil
+	}
 	if th.Dead {
 		return ResumeError, newApiErrorS(ApiErrorRun, "can not resume a dead thread"), nil
 	}
@@ -2256,9 +2274,11 @@ func (ls *LState) Resume(th *LState, fn *LFunction, args ...LValue) (ResumeState
 		th.initCallFrame(cf)
 		th.Panic = panicWithoutTraceback
 	} else {
-		for _, arg := range args {
-			th.Push(arg)
-		}
+		th.resumeWith(func() {
+			for _, arg := range args {
+				th.Push(arg)
+			}
+		})
 	}
 	top := ls.GetTop()
 	threadRun(th)

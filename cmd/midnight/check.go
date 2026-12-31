@@ -27,7 +27,8 @@ Rules:
   missing-field  a table without a field that its type needs
   (and the ones in 'midnight lint -h')
 
-Add 'midnight-lint: ignore' in a comment to ignore a line.
+Add 'midnight-lint: ignore' in a comment to ignore a line, or
+'---@diagnostic disable-line: nil' for only some rules.
 
 What the program running the code gives it is declared in definition files, from
 'types.lib' in midnight.json or 'workspace.library' in .luarc.json.

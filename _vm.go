@@ -1,7 +1,6 @@
 package lua
 
 import (
-	"fmt"
 	"math"
 	"strings"
 )
@@ -225,6 +224,23 @@ func execute(L *LState, baseframe *callFrame, done <-chan struct{}) {
 	}
 }
 
+// forNumber returns one of the numbers of a for loop, which can be a string like in
+// arithmetic.
+func forNumber(L *LState, reg int, what string) LNumber {
+	lv := L.reg.Get(reg)
+	if n, ok := lv.(LNumber); ok {
+		return n
+	}
+	if str, ok := lv.(LString); ok {
+		if n, err := parseNumber(string(str)); err == nil {
+			L.reg.SetNumber(reg, n)
+			return n
+		}
+	}
+	L.RaiseError("for statement %s must be a number", what)
+	return 0
+}
+
 // followJump returns where the code continues from pc if there's a jump there, or
 // pc. Comparisons and tests always have one after them (or a nop, if it doesn't go
 // anywhere), so they take it right away instead of as an instruction of its own.
@@ -275,20 +291,8 @@ func copyReturnValues(L *LState, regv, start, n, b int) { // +inline-start
 } // +inline-end
 
 func switchToParentThread(L *LState, nargs int, haserror bool, kill bool) {
-	parent := L.Parent
-	if parent == nil {
-		L.RaiseError("can not yield from outside of a coroutine")
-	}
-	L.G.CurrentThread = parent
-	L.Parent = nil
-	if !L.wrapped {
-		if haserror {
-			parent.Push(LFalse)
-		} else {
-			parent.Push(LTrue)
-		}
-	}
-	L.XMoveTo(parent, nargs)
+	passToParent(L, nargs, haserror)
+	L.yielded, L.yieldRet = true, L.currentFrame.NRet
 	L.stack.Pop()
 	offset := L.currentFrame.LocalBase - L.currentFrame.ReturnBase
 	L.currentFrame = L.stack.Last()
@@ -306,6 +310,13 @@ func callGFunction(L *LState, tailcall bool) bool {
 	}
 
 	if gfnret < 0 {
+		if gfnret == protectedCall {
+			return callProtected(L)
+		}
+		if L.nested > 0 && L.Parent != nil {
+			// what's running is called by a Go function, which can't be continued
+			L.RaiseError("attempt to yield across C-call boundary")
+		}
 		switchToParentThread(L, L.GetTop(), false, false)
 		return true
 	}
@@ -323,36 +334,6 @@ func callGFunction(L *LState, tailcall bool) bool {
 	// +inline-call L.reg.CopyRange frame.ReturnBase L.reg.Top()-gfnret -1 wantret
 	L.popFrame()
 	return false
-}
-
-func threadRun(L *LState) {
-	if L.stack.IsEmpty() {
-		return
-	}
-
-	defer func() {
-		if rcv := recover(); rcv != nil {
-			var lv LValue
-			if v, ok := rcv.(*ApiError); ok {
-				lv = v.Object
-			} else {
-				lv = LString(fmt.Sprint(rcv))
-			}
-			if parent := L.Parent; parent != nil {
-				if L.wrapped {
-					L.Push(lv)
-					parent.Panic(L)
-				} else {
-					L.SetTop(0)
-					L.Push(lv)
-					switchToParentThread(L, 1, true, true)
-				}
-			} else {
-				panic(rcv)
-			}
-		}
-	}()
-	L.mainLoop(L, nil)
 }
 
 type instFunc func(*LState, uint32, *callFrame) int
@@ -918,15 +899,10 @@ func init() {
 			A := int(inst>>18) & 0xff //GETA
 			RA := lbase + A
 			Sbx := int(inst&0x3ffff) - opMaxArgSbx //GETSBX
-			if init, ok1 := reg.Get(RA).(LNumber); ok1 {
-				if step, ok2 := reg.Get(RA + 2).(LNumber); ok2 {
-					// +inline-call reg.SetNumber RA LNumber(init-step)
-				} else {
-					L.RaiseError("for statement step must be a number")
-				}
-			} else {
-				L.RaiseError("for statement init must be a number")
-			}
+			init := forNumber(L, RA, "init")
+			forNumber(L, RA+1, "limit")
+			step := forNumber(L, RA+2, "step")
+			// +inline-call reg.SetNumber RA LNumber(init-step)
 			cf.Pc += Sbx
 			return 0
 		},

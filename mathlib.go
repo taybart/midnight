@@ -8,7 +8,7 @@ import (
 func OpenMath(L *LState) int {
 	mod := L.RegisterModule(MathLibName, mathFuncs).(*LTable)
 	mod.RawSetString("pi", LNumber(math.Pi))
-	mod.RawSetString("huge", LNumber(math.MaxFloat64))
+	mod.RawSetString("huge", LNumber(math.Inf(1)))
 	L.Push(mod)
 	return 1
 }
@@ -196,10 +196,16 @@ func mathRandom(L *LState) int {
 		L.pushNumber(LNumber(float()))
 	case 1:
 		n := L.CheckInt(1)
+		if n < 1 {
+			L.ArgError(1, "interval is empty")
+		}
 		L.pushNumber(LNumber(intn(n) + 1))
 	default:
 		min := L.CheckInt(1)
 		max := L.CheckInt(2) + 1
+		if max <= min {
+			L.ArgError(2, "interval is empty")
+		}
 		L.pushNumber(LNumber(intn(max-min) + min))
 	}
 	return 1

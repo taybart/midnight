@@ -17,29 +17,9 @@ func (ls *LState) CheckAny(n int) LValue {
 	return ls.Get(n)
 }
 
-func (ls *LState) CheckInt(n int) int {
-	if v, ok := ls.numArg(n); ok {
-		return int(v)
-	}
-	v := ls.Get(n)
-	if intv, ok := v.(LNumber); ok {
-		return int(intv)
-	}
-	ls.TypeError(n, LTNumber)
-	return 0
-}
+func (ls *LState) CheckInt(n int) int { return numberInt(ls.CheckNumber(n)) }
 
-func (ls *LState) CheckInt64(n int) int64 {
-	if v, ok := ls.numArg(n); ok {
-		return int64(v)
-	}
-	v := ls.Get(n)
-	if intv, ok := v.(LNumber); ok {
-		return int64(intv)
-	}
-	ls.TypeError(n, LTNumber)
-	return 0
-}
+func (ls *LState) CheckInt64(n int) int64 { return int64(numberInt(ls.CheckNumber(n))) }
 
 func (ls *LState) CheckNumber(n int) LNumber {
 	if v, ok := ls.numArg(n); ok {
@@ -151,48 +131,24 @@ func (ls *LState) CheckOption(n int, options []string) int {
 /* optType {{{ */
 
 func (ls *LState) OptInt(n int, d int) int {
-	if v, ok := ls.numArg(n); ok {
-		return int(v)
-	}
-	v := ls.Get(n)
-	if v == LNil {
+	if ls.Get(n) == LNil {
 		return d
 	}
-	if intv, ok := v.(LNumber); ok {
-		return int(intv)
-	}
-	ls.TypeError(n, LTNumber)
-	return 0
+	return ls.CheckInt(n)
 }
 
 func (ls *LState) OptInt64(n int, d int64) int64 {
-	if v, ok := ls.numArg(n); ok {
-		return int64(v)
-	}
-	v := ls.Get(n)
-	if v == LNil {
+	if ls.Get(n) == LNil {
 		return d
 	}
-	if intv, ok := v.(LNumber); ok {
-		return int64(intv)
-	}
-	ls.TypeError(n, LTNumber)
-	return 0
+	return ls.CheckInt64(n)
 }
 
 func (ls *LState) OptNumber(n int, d LNumber) LNumber {
-	if v, ok := ls.numArg(n); ok {
-		return v
-	}
-	v := ls.Get(n)
-	if v == LNil {
+	if ls.Get(n) == LNil {
 		return d
 	}
-	if lv, ok := v.(LNumber); ok {
-		return lv
-	}
-	ls.TypeError(n, LTNumber)
-	return 0
+	return ls.CheckNumber(n)
 }
 
 func (ls *LState) OptString(n int, d string) string {

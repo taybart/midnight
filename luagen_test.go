@@ -30,13 +30,7 @@ func testLuagenScript(t *testing.T, dir, script string) {
 	// os.lua expects this to be unset (and sets it)
 	defer os.Unsetenv("_____GLUATEST______")
 
-	file, err := os.Open(script)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-
-	chunk, err := parse.Parse(file, script)
+	chunk, err := parse.Parse(strings.NewReader(readTestScript(t, script)), script)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,8 +45,7 @@ func testLuagenScript(t *testing.T, dir, script string) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, generated)
 	}
-	L.Push(fn)
-	if err := L.PCall(0, MultRet, nil); err != nil {
+	if err := runTestScript(L, fn, script); err != nil {
 		t.Error(err)
 	}
 }

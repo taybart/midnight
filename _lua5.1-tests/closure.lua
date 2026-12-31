@@ -1,5 +1,4 @@
 print "testing closures and coroutines"
---[[
 
 local A,B = 0,{g=10}
 function f(x)
@@ -38,7 +37,6 @@ assert(a[3]() == 20+A)
 assert(a[8]() == 10+A)
 assert(getmetatable(x).__mode == 'kv')
 assert(B.g == 19)
---]]
 
 -- testing closures with 'for' control variable
 a = {}
@@ -168,7 +166,8 @@ local function foo (a)
   coroutine.yield(getfenv())
   assert(getfenv(0) == a)
   assert(getfenv(1) == _G)
-  return getfenv(1)
+  assert(getfenv(loadstring"") == a)
+  return getfenv()
 end
 
 f = coroutine.wrap(foo)
@@ -314,7 +313,6 @@ assert(a == 5^4)
 
 
 -- access to locals of collected corroutines
---[[
 local C = {}; setmetatable(C, {__mode = "kv"})
 local x = coroutine.wrap (function ()
             local a = 10
@@ -333,7 +331,6 @@ x = nil
 collectgarbage()
 assert(C[1] == nil)
 assert(f() == 43 and f() == 53)
---]]
 
 
 -- old bug: attempt to resume itself

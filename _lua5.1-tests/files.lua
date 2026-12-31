@@ -1,7 +1,25 @@
+
+print('testing i/o')
+
+assert(io.input(io.stdin) == io.stdin)
+assert(io.output(io.stdout) == io.stdout)
+
+
+assert(type(io.input()) == "userdata" and io.type(io.output()) == "file")
+assert(io.type(8) == nil)
+local a = {}; setmetatable(a, {})
+assert(io.type(a) == nil)
+
+local a,b,c = io.open('xuxu_nao_existe')
+assert(not a and type(b) == "string" and type(c) == "number")
+
+a,b,c = io.open('/a/b/c/d', 'w')
+assert(not a and type(b) == "string" and type(c) == "number")
+
 local file = os.tmpname()
 local otherfile = os.tmpname()
 
--- assert(os.setlocale('C', 'all'))
+assert(os.setlocale('C', 'all'))
 
 io.input(io.stdin); io.output(io.stdout);
 
@@ -22,22 +40,21 @@ assert(io.output():seek("set") == 0)
 
 assert(io.write('"álo"', "{a}\n", "second line\n", "third line \n"))
 assert(io.write('çfourth_line'))
-io.output():close()
 io.output(io.stdout)
--- collectgarbage()  -- file should be closed by GC
+collectgarbage()  -- file should be closed by GC
 assert(io.input() == io.stdin and rawequal(io.output(), io.stdout))
 print('+')
 
 -- test GC for files
--- collectgarbage()
--- for i=1,120 do
---   for i=1,5 do
---     io.input(file)
---     assert(io.open(file, 'r'))
---     io.lines(file)
---   end
---   collectgarbage()
--- end
+collectgarbage()
+for i=1,120 do
+  for i=1,5 do
+    io.input(file)
+    assert(io.open(file, 'r'))
+    io.lines(file)
+  end
+  collectgarbage()
+end
 
 assert(os.rename(file, otherfile))
 assert(os.rename(file, otherfile) == nil)
@@ -67,14 +84,9 @@ assert(not pcall(io.close, f))   -- error trying to close again
 assert(tostring(f) == "file (closed)")
 assert(io.type(f) == "closed file")
 io.input(file)
-local of =io.open(otherfile)
-f = of:lines()
-for l in io.lines() do 
-  assert(l == f()) 
-end
-of:close()
+f = io.open(otherfile):lines()
+for l in io.lines() do assert(l == f()) end
 assert(os.remove(otherfile))
-assert(io.close(io.input()))
 
 io.input(file)
 do  -- test error returns
@@ -217,22 +229,21 @@ do
   f:close()
   fr:seek("set")
   assert(fr:read("*all") == "x")   -- `close' flushes it
-  f = assert(io.open(file, "w"))
+  f = assert(io.open(file), "w")
   assert(f:setvbuf("no"))
   f:write("x")
   fr:seek("set")
   assert(fr:read("*all") == "x")  -- no buffer; output is ready
   f:close()
-  fr:close()
-  -- f = assert(io.open(file, "a"))
-  -- assert(f:setvbuf("line"))
-  -- f:write("x")
-  -- fr:seek("set", 1)
-  -- assert(fr:read("*all") == "")   -- line buffer; no output without `\n'
-  -- f:write("a\n")
-  -- fr:seek("set", 1)
-  -- assert(fr:read("*all") == "xa\n")  -- now we have a whole line
-  -- f:close(); fr:close()
+  f = assert(io.open(file, "a"))
+  assert(f:setvbuf("line"))
+  f:write("x")
+  fr:seek("set", 1)
+  assert(fr:read("*all") == "")   -- line buffer; no output without `\n'
+  f:write("a\n")
+  fr:seek("set", 1)
+  assert(fr:read("*all") == "xa\n")  -- now we have a whole line
+  f:close(); fr:close()
 end
 
 
@@ -265,17 +276,17 @@ end
 print'+'
 
 local t = os.time()
--- T = os.date("*t", t)
--- loadstring(os.date([[assert(T.year==%Y and T.month==%m and T.day==%d and
---   T.hour==%H and T.min==%M and T.sec==%S and
---   T.wday==%w+1 and T.yday==%j and type(T.isdst) == 'boolean')]], t))()
--- 
--- assert(os.time(T) == t)
--- 
+T = os.date("*t", t)
+loadstring(os.date([[assert(T.year==%Y and T.month==%m and T.day==%d and
+  T.hour==%H and T.min==%M and T.sec==%S and
+  T.wday==%w+1 and T.yday==%j and type(T.isdst) == 'boolean')]], t))()
+
+assert(os.time(T) == t)
+
 T = os.date("!*t", t)
--- loadstring(os.date([[!assert(T.year==%Y and T.month==%m and T.day==%d and
---   T.hour==%H and T.min==%M and T.sec==%S and
---   T.wday==%w+1 and T.yday==%j and type(T.isdst) == 'boolean')]], t))()
+loadstring(os.date([[!assert(T.year==%Y and T.month==%m and T.day==%d and
+  T.hour==%H and T.min==%M and T.sec==%S and
+  T.wday==%w+1 and T.yday==%j and type(T.isdst) == 'boolean')]], t))()
 
 do
   local T = os.date("*t")

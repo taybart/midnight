@@ -18,6 +18,7 @@ assert('\0\0\0' <= '\0\0\0')
 assert('\0\0\0' >= '\0\0\0')
 assert(not ('\0\0b' < '\0\0a\0'))
 print('+')
+
 assert(string.sub("123456789",2,4) == "234")
 assert(string.sub("123456789",7) == "789")
 assert(string.sub("123456789",7,6) == "")
@@ -44,6 +45,7 @@ assert(string.find("abcdefg", "\0", 5, 1) == nil)
 assert(string.find("", "") == 1)
 assert(string.find('', 'aaa', 1) == nil)
 assert(('alo(.)alo'):find('(.)', 1, 1) == 4)
+print('+')
 
 assert(string.len("") == 0)
 assert(string.len("\0\0\0") == 3)
@@ -99,10 +101,10 @@ assert(tostring(false) == "false")
 print('+')
 
 x = '"Ìlo"\n\\'
--- assert(string.format('%q%s', x, x) == '"\\"Ìlo\\"\\\n\\\\""Ìlo"\n\\')
--- assert(string.format('%q', "\0") == [["\000"]])
---assert(string.format("\0%c\0%c%x\0", string.byte("·"), string.byte("b"), 140) ==
---              "\0·\0b8c\0")
+assert(string.format('%q%s', x, x) == '"\\"Ìlo\\"\\\n\\\\""Ìlo"\n\\')
+assert(string.format('%q', "\0") == [["\000"]])
+assert(string.format("\0%c\0%c%x\0", string.byte("·"), string.byte("b"), 140) ==
+              "\0·\0b8c\0")
 assert(string.format('') == "")
 assert(string.format("%c",34)..string.format("%c",48)..string.format("%c",90)..string.format("%c",100) ==
        string.format("%c%c%c%c", 34, 48, 90, 100))
@@ -121,7 +123,8 @@ assert(string.format('"-%20s.20s"', string.rep("%", 2000)) ==
 -- longest number that can be formated
 assert(string.len(string.format('%99.99f', -1e308)) >= 100)
 
--- assert(loadstring("return 1\n--coment·rio sem EOL no final")() == 1)
+assert(loadstring("return 1\n--coment·rio sem EOL no final")() == 1)
+
 
 assert(table.concat{} == "")
 assert(table.concat({}, 'x') == "")
@@ -164,9 +167,9 @@ else
   assert(string.upper"·¡È{xuxu}Á„o" == "¡¡…{XUXU}«√O")
 end
 
--- os.setlocale("C")
--- assert(os.setlocale() == 'C')
--- assert(os.setlocale(nil, "numeric") == 'C')
+os.setlocale("C")
+assert(os.setlocale() == 'C')
+assert(os.setlocale(nil, "numeric") == 'C')
 
 print('OK')
 

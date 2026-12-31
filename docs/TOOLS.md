@@ -149,6 +149,15 @@ A comment containing `midnight-lint: ignore` silences its line:
 print(provided_by_host) -- midnight-lint: ignore
 ```
 
+lua-language-server's comments work too, for all rules or the ones listed (its names
+for them, ex. `need-check-nil`, are also fine). `disable` is for the whole file:
+
+```midnight
+print(provided_by_host) ---@diagnostic disable-line: undefined-global
+---@diagnostic disable-next-line: undefined-global, nil
+print(provided_by_host)
+```
+
 Limitations: diagnostics have line numbers only (no columns), and destructured
 names w/ defaults always count as used (the default compiles to a nil check,
 which reads them).

@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"runtime"
-	"strconv"
 	"strings"
 )
 
@@ -29,6 +28,7 @@ func OpenBase(L *LState) int {
 var baseFuncs = map[string]LGFunction{
 	"assert":         baseAssert,
 	"collectgarbage": baseCollectGarbage,
+	"gcinfo":         baseGCInfo,
 	"dofile":         baseDoFile,
 	"error":          baseError,
 	"getfenv":        baseGetFEnv,
@@ -59,16 +59,41 @@ var baseFuncs = map[string]LGFunction{
 }
 
 func baseAssert(L *LState) int {
-	if !L.ToBool(1) {
-		L.RaiseError("%s", L.OptString(2, "assertion failed!"))
+	if LVIsFalse(L.CheckAny(1)) {
+		if L.GetTop() < 2 {
+			L.Push(LString("assertion failed!"))
+		}
+		L.Error(L.Get(2), 0) // as it is, without a position
 		return 0
 	}
 	return L.GetTop()
 }
 
 func baseCollectGarbage(L *LState) int {
-	runtime.GC()
-	return 0
+	switch opt := L.OptString(1, "collect"); opt {
+	case "collect":
+		runtime.GC()
+		L.Push(LNumber(0))
+	case "count": // (of the whole Go program)
+		var stats runtime.MemStats
+		runtime.ReadMemStats(&stats)
+		L.Push(LNumber(float64(stats.HeapAlloc) / 1024))
+	case "step": // it's always a full collection
+		runtime.GC()
+		L.Push(LTrue)
+	case "stop", "restart", "setpause", "setstepmul": // Go decides when to collect
+		L.Push(LNumber(0))
+	default:
+		L.ArgError(1, "invalid option '"+opt+"'")
+	}
+	return 1
+}
+
+// baseGCInfo is deprecated in Lua 5.1, but it has it.
+func baseGCInfo(L *LState) int {
+	L.SetTop(0)
+	L.Push(LString("count"))
+	return baseCollectGarbage(L)
 }
 
 func baseDoFile(L *LState) int {
@@ -85,7 +110,7 @@ func baseDoFile(L *LState) int {
 }
 
 func baseError(L *LState) int {
-	obj := L.CheckAny(1)
+	obj := L.Get(1) // (nil without one)
 	level := L.OptInt(2, 1)
 	if level > 0 {
 		// midnight: level 1 is the function that called error, 2 is its caller
@@ -215,7 +240,11 @@ func baseLoad(L *LState) int {
 	for {
 		L.SetTop(top)
 		L.Push(fn)
-		L.Call(0, 1)
+		if err := L.PCall(0, 1, nil); err != nil {
+			L.Push(LNil)
+			L.Push(err.(*ApiError).Object)
+			return 2
+		}
 		ret := L.reg.Pop()
 		if ret == LNil {
 			break
@@ -265,6 +294,9 @@ func baseNext(L *LState) int {
 	if L.GetTop() >= 2 {
 		index = L.Get(2)
 	}
+	if index != LNil && !tb.hasKey(index) {
+		L.RaiseError("invalid key to 'next'")
+	}
 	key, value := tb.Next(index)
 	if key == LNil {
 		L.Push(LNil)
@@ -304,6 +336,10 @@ func basePCall(L *LState) int {
 		L.Push(LFalse)
 		L.Push(LString("attempt to call a " + v.Type().String() + " value"))
 		return 2
+	}
+	if L.canProtect() {
+		L.Insert(LNil, 1)
+		return protectedCall
 	}
 	nargs := L.GetTop() - 1
 	if err := L.PCall(nargs, MultRet, nil); err != nil {
@@ -427,8 +463,8 @@ func baseSetFEnv(L *LState) int {
 func baseSetMetatable(L *LState) int {
 	L.CheckTypes(2, LTNil, LTTable)
 	obj := L.Get(1)
-	if obj == LNil {
-		L.RaiseError("cannot set metatable to a nil object.")
+	if _, ok := obj.(*LUserData); !ok {
+		L.CheckTable(1)
 	}
 	mt := L.Get(2)
 	if m := L.metatable(obj, true); m != LNil {
@@ -443,30 +479,27 @@ func baseSetMetatable(L *LState) int {
 
 func baseToNumber(L *LState) int {
 	base := L.OptInt(2, 10)
-	noBase := L.Get(2) == LNil
-
-	switch lv := L.CheckAny(1).(type) {
-	case LNumber:
-		L.Push(lv)
-	case LString:
-		str := strings.Trim(string(lv), " \n\t")
-		if strings.Index(str, ".") > -1 {
-			if v, err := strconv.ParseFloat(str, LNumberBit); err != nil {
-				L.Push(LNil)
-			} else {
-				L.pushNumber(LNumber(v))
-			}
-		} else {
-			if noBase && strings.HasPrefix(strings.ToLower(str), "0x") {
-				base, str = 16, str[2:] // Hex number
-			}
-			if v, err := strconv.ParseInt(str, base, LNumberBit); err != nil {
-				L.Push(LNil)
-			} else {
-				L.pushNumber(LNumber(v))
+	if base == 10 {
+		switch lv := L.CheckAny(1).(type) {
+		case LNumber:
+			L.Push(lv)
+			return 1
+		case LString:
+			if v, err := parseNumber(string(lv)); err == nil {
+				L.pushNumber(v)
+				return 1
 			}
 		}
-	default:
+		L.Push(LNil)
+		return 1
+	}
+	str := L.CheckString(1)
+	if base < 2 || base > 36 {
+		L.ArgError(2, "base out of range")
+	}
+	if v, ok := parseInteger(str, base); ok {
+		L.pushNumber(v)
+	} else {
 		L.Push(LNil)
 	}
 	return 1
@@ -498,12 +531,16 @@ func baseUnpack(L *LState) int {
 }
 
 func baseXPCall(L *LState) int {
-	fn := L.CheckFunction(1)
+	L.CheckFunction(1)
 	errfunc := L.CheckFunction(2)
 
-	top := L.GetTop()
-	L.Push(fn)
-	if err := L.PCall(0, MultRet, errfunc); err != nil {
+	// (w/ arguments for the function, as LuaJIT has it)
+	L.Remove(2)
+	if L.canProtect() {
+		L.Insert(errfunc, 1)
+		return protectedCall
+	}
+	if err := L.PCall(L.GetTop()-1, MultRet, errfunc); err != nil {
 		L.Push(LFalse)
 		if aerr, ok := err.(*ApiError); ok {
 			L.Push(aerr.Object)
@@ -512,8 +549,8 @@ func baseXPCall(L *LState) int {
 		}
 		return 2
 	} else {
-		L.Insert(LTrue, top+1)
-		return L.GetTop() - top
+		L.Insert(LTrue, 1)
+		return L.GetTop()
 	}
 }
 

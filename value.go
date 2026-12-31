@@ -114,6 +114,9 @@ func (st LString) Format(f fmt.State, c rune) {
 }
 
 func (nm LNumber) String() string {
+	if str, ok := formatSpecial(float64(nm)); ok {
+		return str
+	}
 	if isInteger(nm) {
 		return strconv.FormatInt(int64(nm), 10)
 	}
@@ -227,9 +230,14 @@ type LState struct {
 	// error only closes the upvalues from there on: the functions below it keep
 	// running, and share their locals with their closures.
 	protectedBase int
-	mainLoop      func(*LState, *callFrame)
-	ctx           context.Context
-	ctxCancelFn   context.CancelFunc
+	// midnight: how many calls from Go functions are running (see callR), whether
+	// it has yielded, and how many results the call that did wants
+	nested      int
+	yielded     bool
+	yieldRet    int
+	mainLoop    func(*LState, *callFrame)
+	ctx         context.Context
+	ctxCancelFn context.CancelFunc
 }
 
 func (ls *LState) String() string   { return fmt.Sprintf("thread: %p", ls) }

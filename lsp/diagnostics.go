@@ -11,6 +11,7 @@ import (
 	"github.com/taybart/midnight/format"
 	"github.com/taybart/midnight/lint"
 	"github.com/taybart/midnight/parse"
+	"github.com/taybart/midnight/types"
 )
 
 // Diagnostics are `midnight check`'s (syntax errors, lint, and types), published
@@ -32,6 +33,7 @@ type diagnostic struct {
 	Code     string   `json:"code,omitempty"`
 	Source   string   `json:"source"`
 	Message  string   `json:"message"`
+	cast     *types.Cast
 }
 
 // docSettings is a document's `midnight` configuration section.
@@ -129,9 +131,9 @@ func (s *Server) diagnostics(f *file) []diagnostic {
 	}
 
 	globals := s.hostGlobals(f.path)
-	lines := strings.Split(f.text, "\n")
+	ignored := lint.Ignores(f.text)
 	for _, d := range lint.Check(f.chunk, lint.Options{Globals: globals}) {
-		if d.Line >= 1 && d.Line <= len(lines) && strings.Contains(lines[d.Line-1], lint.IgnoreComment) {
+		if ignored.Has(d.Line, d.Rule) {
 			continue
 		}
 		diags = append(diags, diagnostic{
@@ -139,8 +141,12 @@ func (s *Server) diagnostics(f *file) []diagnostic {
 		})
 	}
 	for _, p := range s.typeProblems(f) {
+		if ignored.Has(lineOf(f.text, p.Start), p.Rule) {
+			continue
+		}
 		diags = append(diags, diagnostic{
 			Range: toRange(f.text, p.Start, p.End, s.encoding), Severity: 2, Code: p.Rule, Source: "midnight", Message: p.Message,
+			cast: p.Cast,
 		})
 	}
 	return diags

@@ -19,6 +19,15 @@ type Problem struct {
 	Start, End int
 	Rule       string
 	Message    string
+	// For a value that can be nil: what says that it isn't.
+	Cast *Cast
+}
+
+// Cast is an edit that adds `as Type` after Text[Start:End]: Before and After go
+// around it.
+type Cast struct {
+	Start, End          int
+	Before, After, Type string
 }
 
 // The rules a Problem can be from.
@@ -85,12 +94,14 @@ func (f *File) Problems() []Problem {
 		}
 	}
 	slices.SortStableFunc(c.problems, func(a, b Problem) int { return a.Start - b.Start })
-	return slices.Compact(c.problems)
+	return slices.CompactFunc(c.problems, func(a, b Problem) bool {
+		return a.Start == b.Start && a.End == b.End && a.Message == b.Message
+	})
 }
 
 func (c *checker) report(start, end int, rule, format string, args ...any) {
 	if end > start {
-		c.problems = append(c.problems, Problem{start, end, rule, fmt.Sprintf(format, args...)})
+		c.problems = append(c.problems, Problem{Start: start, End: end, Rule: rule, Message: fmt.Sprintf(format, args...)})
 	}
 }
 

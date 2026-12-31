@@ -132,13 +132,12 @@ assert(not pcall(require, "file_does_not_exist1"))
 package.path = oldpath
 
 -- check 'require' error message
--- local fname = "file_does_not_exist2"
--- local m, err = pcall(require, fname)
--- for t in string.gmatch(package.path..";"..package.cpath, "[^;]+") do
---   t = string.gsub(t, "?", fname)
---   print(t, err)
---   assert(string.find(err, t, 1, true))
--- end
+local fname = "file_does_not_exist2"
+local m, err = pcall(require, fname)
+for t in string.gmatch(package.path..";"..package.cpath, "[^;]+") do
+  t = string.gsub(t, "?", fname)
+  assert(string.find(err, t, 1, true))
+end
 
 
 local function import(...)
@@ -180,8 +179,7 @@ assert(not pcall(module, "math.sin"))
 local p = ""   -- On Mac OS X, redefine this to "_"
 
 -- assert(loadlib == package.loadlib)   -- only for compatibility
--- local f, err, when = package.loadlib("libs/lib1.so", p.."luaopen_lib1")
-local f = nil
+local f, err, when = package.loadlib("libs/lib1.so", p.."luaopen_lib1")
 if not f then
   (Message or print)('\a\n >>> cannot load dynamic library <<<\n\a')
   print(err, when)
@@ -207,8 +205,8 @@ else
   setfenv(1, _G)
  
 end
--- f, err, when = package.loadlib("donotexist", p.."xuxu")
--- assert(not f and type(err) == "string" and (when == "open" or when == "absent"))
+f, err, when = package.loadlib("donotexist", p.."xuxu")
+assert(not f and type(err) == "string" and (when == "open" or when == "absent"))
 
 
 -- testing preload
@@ -328,13 +326,13 @@ assert(a[2^31] == 10 and a[2^31+1] == 11 and a[-2^31] == 12 and
 a = nil
 
 
--- do
---   local a,i,j,b
---   a = {'a', 'b'}; i=1; j=2; b=a
---   i, a[i], a, j, a[j], a[i+j] = j, i, i, b, j, i
---   assert(i == 2 and b[1] == 1 and a == 1 and j == b and b[2] == 2 and
---          b[3] == 1)
--- end
+do
+  local a,i,j,b
+  a = {'a', 'b'}; i=1; j=2; b=a
+  i, a[i], a, j, a[j], a[i+j] = j, i, i, b, j, i
+  assert(i == 2 and b[1] == 1 and a == 1 and j == b and b[2] == 2 and
+         b[3] == 1)
+end
 
 print('OK')
 

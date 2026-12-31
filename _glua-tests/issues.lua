@@ -476,7 +476,7 @@ function test()
   local fd, _, code = io.open(path, "r")
   assert(fd ~= nil)
   local _, _, ecode = fd:read(1)
-  assert(ecode == 1)
+  assert(ecode == 21) -- EISDIR, as C Lua has it
 end
 test()
 

@@ -32,7 +32,7 @@ func (c *checker) value(e ast.Expr, want Type, what string) {
 	if !canBe(got, want, 0) {
 		c.at(e, RuleType, "%s should be %s, not %s", what, want, got)
 	} else if !c.nilIsFine && !acceptsNil(want) && c.canBeNil(e) {
-		c.at(e, RuleNil, "%s should be %s, but this can be nil", what, want)
+		c.atNil(e, func() { c.at(e, RuleNil, "%s should be %s, but this can be nil", what, want) }, false)
 	}
 }
 

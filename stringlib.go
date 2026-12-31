@@ -2,6 +2,7 @@ package lua
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/taybart/midnight/pm"
@@ -76,7 +77,11 @@ func strChar(L *LState) int {
 	top := L.GetTop()
 	bytes := make([]byte, L.GetTop())
 	for i := 1; i <= top; i++ {
-		bytes[i-1] = uint8(L.CheckInt(i))
+		ch := L.CheckInt(i)
+		if ch < 0 || ch > 255 {
+			L.ArgError(i, "invalid value")
+		}
+		bytes[i-1] = uint8(ch)
 	}
 	L.Push(LString(string(bytes)))
 	return 1
@@ -90,14 +95,9 @@ func strDump(L *LState) int {
 func strFind(L *LState) int {
 	str := L.CheckString(1)
 	pattern := L.CheckString(2)
-	if len(pattern) == 0 {
-		L.pushNumber(LNumber(1))
-		L.pushNumber(LNumber(0))
-		return 2
-	}
-	init := luaIndex2StringIndex(str, L.OptInt(3, 1), true)
+	init := intMin(luaIndex2StringIndex(str, L.OptInt(3, 1), true), len(str))
 	plain := false
-	if L.GetTop() == 4 {
+	if L.GetTop() >= 4 {
 		plain = LVAsBool(L.Get(4))
 	}
 
@@ -133,24 +133,20 @@ func strFind(L *LState) int {
 	return md.CaptureLength()/2 + 1
 }
 
-func strFormat(L *LState) int {
-	str := L.CheckString(1)
-	args := make([]interface{}, L.GetTop()-1)
-	top := L.GetTop()
-	for i := 2; i <= top; i++ {
-		args[i-2] = L.Get(i)
-	}
-	npat := strings.Count(str, "%") - strings.Count(str, "%%")
-	L.Push(LString(fmt.Sprintf(str, args[:intMin(npat, len(args))]...)))
-	return 1
-}
-
 func strGsub(L *LState) int {
 	str := L.CheckString(1)
 	pat := L.CheckString(2)
-	L.CheckTypes(3, LTString, LTTable, LTFunction)
+	L.CheckTypes(3, LTString, LTNumber, LTTable, LTFunction)
 	repl := L.CheckAny(3)
-	limit := L.OptInt(4, -1)
+	limit := -1
+	if L.Get(4) != LNil {
+		limit = L.CheckInt(4)
+		if limit <= 0 {
+			L.Push(LString(str))
+			L.pushNumber(LNumber(0))
+			return 2
+		}
+	}
 
 	mds, err := pm.Find(pat, unsafeFastStringToReadOnlyBytes(str), 0, limit)
 	if err != nil {
@@ -162,8 +158,8 @@ func strGsub(L *LState) int {
 		return 2
 	}
 	switch lv := repl.(type) {
-	case LString:
-		L.Push(LString(strGsubStr(L, str, string(lv), mds)))
+	case LString, LNumber:
+		L.Push(LString(strGsubStr(L, str, lv.String(), mds)))
 	case *LTable:
 		L.Push(LString(strGsubTable(L, str, lv, mds)))
 	case *LFunction:
@@ -171,6 +167,14 @@ func strGsub(L *LState) int {
 	}
 	L.pushNumber(LNumber(len(mds)))
 	return 2
+}
+
+// gsubValue returns what a table or function gave as the replacement.
+func gsubValue(L *LState, v LValue) string {
+	if !LVCanConvToString(v) {
+		L.RaiseError("invalid replacement value (a %s)", v.Type().String())
+	}
+	return LVAsString(v)
 }
 
 type replaceInfo struct {
@@ -235,7 +239,6 @@ func strGsubStr(L *LState, str string, repl string, matches []*pm.MatchData) str
 					if c >= '0' && c <= '9' {
 						sc.AppendString(capturedString(L, match, str, 2*(int(c)-48)))
 					} else {
-						sc.AppendChar('%')
 						sc.AppendChar(c)
 					}
 					sc.HasFlag = false
@@ -264,7 +267,7 @@ func strGsubTable(L *LState, str string, repl *LTable, matches []*pm.MatchData) 
 			value = L.GetField(repl, str[match.Capture(idx):match.Capture(idx+1)])
 		}
 		if !LVIsFalse(value) {
-			infoList = append(infoList, replaceInfo{[]int{match.Capture(0), match.Capture(1)}, LVAsString(value)})
+			infoList = append(infoList, replaceInfo{[]int{match.Capture(0), match.Capture(1)}, gsubValue(L, value)})
 		}
 	}
 	return strGsubDoReplace(str, infoList)
@@ -292,7 +295,7 @@ func strGsubFunc(L *LState, str string, repl *LFunction, matches []*pm.MatchData
 		L.Call(nargs, 1)
 		ret := L.reg.Pop()
 		if !LVIsFalse(ret) {
-			infoList = append(infoList, replaceInfo{[]int{start, end}, LVAsString(ret)})
+			infoList = append(infoList, replaceInfo{[]int{start, end}, gsubValue(L, ret)})
 		}
 	}
 	return strGsubDoReplace(str, infoList)
@@ -352,7 +355,7 @@ func strLen(L *LState) int {
 
 func strLower(L *LState) int {
 	str := L.CheckString(1)
-	L.Push(LString(strings.ToLower(str)))
+	L.Push(LString(mapASCII(str, 'A', 'Z')))
 	return 1
 }
 
@@ -365,9 +368,7 @@ func strMatch(L *LState) int {
 		offset = l + offset + 1
 	}
 	offset--
-	if offset < 0 {
-		offset = 0
-	}
+	offset = intMin(intMax(offset, 0), l)
 
 	mds, err := pm.Find(pattern, unsafeFastStringToReadOnlyBytes(str), offset, 1)
 	if err != nil {
@@ -395,14 +396,37 @@ func strMatch(L *LState) int {
 	}
 }
 
+// mapASCII changes the case of the letters in a range. Others (ex. é) are more than
+// one byte, and Lua leaves them alone.
+func mapASCII(str string, from, to byte) string {
+	i := 0
+	for i < len(str) && (str[i] < from || to < str[i]) {
+		i++
+	}
+	if i == len(str) {
+		return str
+	}
+	buf := []byte(str)
+	for ; i < len(buf); i++ {
+		if from <= buf[i] && buf[i] <= to {
+			buf[i] ^= 'a' - 'A'
+		}
+	}
+	return string(buf)
+}
+
 func strRep(L *LState) int {
 	str := L.CheckString(1)
 	n := L.CheckInt(2)
-	if n < 0 {
+	sep := L.OptString(3, "") // (as LuaJIT has it)
+	if n <= 0 {
 		L.Push(emptyLString)
-	} else {
-		L.Push(LString(strings.Repeat(str, n)))
+		return 1
 	}
+	if size := len(str) + len(sep); size > 0 && n > math.MaxInt32/size {
+		L.RaiseError("resulting string too large")
+	}
+	L.Push(LString(strings.Repeat(str+sep, n-1) + str))
 	return 1
 }
 
@@ -432,7 +456,7 @@ func strSub(L *LState) int {
 
 func strUpper(L *LState) int {
 	str := L.CheckString(1)
-	L.Push(LString(strings.ToUpper(str)))
+	L.Push(LString(mapASCII(str, 'a', 'z')))
 	return 1
 }
 

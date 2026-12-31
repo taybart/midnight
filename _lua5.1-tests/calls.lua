@@ -224,9 +224,9 @@ table.sort({10,9,8,4,19,23,0,0}, function (a,b) return a<b end, "extra arg")
 
 
 -- test for generic load
-x = "-- a comment\n  x = 10 + \n23; \
+x = "-- a comment\0\0\0\n  x = 10 + \n23; \
      local a = function () x = 'hi' end; \
-     return ''"
+     return '\0'"
 local i = 0
 function read1 (x)
   return function ()
@@ -237,23 +237,22 @@ function read1 (x)
 end
 
 a = assert(load(read1(x), "modname"))
-assert(a() == "" and _G.x == 33)
+assert(a() == "\0" and _G.x == 33)
 assert(debug.getinfo(a).source == "modname")
 
--- x = string.dump(loadstring("x = 1; return x"))
--- i = 0
--- a = assert(load(read1(x)))
--- assert(a() == 1 and _G.x == 1)
+x = string.dump(loadstring("x = 1; return x"))
+i = 0
+a = assert(load(read1(x)))
+assert(a() == 1 and _G.x == 1)
 
--- i = 0
--- local a, b = load(read1("*a = 123"))
--- assert(not a and type(b) == "string" and i == 2)
--- 
--- a, b = load(function () error("hhi") end)
--- assert(not a and string.find(b, "hhi"))
+i = 0
+local a, b = load(read1("*a = 123"))
+assert(not a and type(b) == "string" and i == 2)
+
+a, b = load(function () error("hhi") end)
+assert(not a and string.find(b, "hhi"))
 
 -- test generic load with nested functions
-i = 0
 x = [[
   return function (x)
     return function (y)
@@ -269,21 +268,21 @@ assert(a()(2)(3)(10) == 15)
 
 
 -- test for dump/undump with upvalues
--- local a, b = 20, 30
--- x = loadstring(string.dump(function (x)
---   if x == "set" then a = 10+b; b = b+1 else
---   return a
---   end
--- end))
--- assert(x() == nil)
--- assert(debug.setupvalue(x, 1, "hi") == "a")
--- assert(x() == "hi")
--- assert(debug.setupvalue(x, 2, 13) == "b")
--- assert(not debug.setupvalue(x, 3, 10))   -- only 2 upvalues
--- x("set")
--- assert(x() == 23)
--- x("set")
--- assert(x() == 24)
+local a, b = 20, 30
+x = loadstring(string.dump(function (x)
+  if x == "set" then a = 10+b; b = b+1 else
+  return a
+  end
+end))
+assert(x() == nil)
+assert(debug.setupvalue(x, 1, "hi") == "a")
+assert(x() == "hi")
+assert(debug.setupvalue(x, 2, 13) == "b")
+assert(not debug.setupvalue(x, 3, 10))   -- only 2 upvalues
+x("set")
+assert(x() == 23)
+x("set")
+assert(x() == 24)
 
 
 -- test for bug in parameter adjustment

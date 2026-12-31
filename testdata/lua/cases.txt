@@ -1,0 +1,750 @@
+-- Snippets, and what LuaJIT answers (see run.lua, which writes these).
+--
+-- Each is what's up to an empty line: an expression or statements, then `--> ` and the
+-- answer. `show(...)` adds to it, and coroutine's functions are globals. A string is
+-- shown in quotes, a table or function by its type, and an error as `error`: messages
+-- are worded differently.
+--
+-- Where Midnight's answer isn't the same, `--! ` before it has Midnight's, with the
+-- reason after `because`.
+
+-- # files
+
+io.lines('nope')
+--> error
+
+io.open('nope')
+--! nil, "open nope: no such file or directory", 2 because the message is worded differently
+--> nil, "nope: No such file or directory", 2
+
+io.open('in.txt','zz')
+--! error because a mode that doesn't exist is a mistake in the program
+--> nil, "in.txt: Invalid argument", 22
+
+io.input('nope')
+--> error
+
+io.type(io.stdout), io.type(1)
+--> "file", nil
+
+(function() local f=io.open('in.txt') f:close() return io.type(f), pcall(f.read,f) end)()
+--! "closed file", false, "case:1: bad argument #1 to (anonymous) (file is closed)" because the message is worded differently
+--> "closed file", false, "attempt to use a closed file"
+
+(function() local f=io.open('in.txt') return f:read('*l','*n','*a') end)()
+--> "one", nil
+
+(function() local f=io.open('in.txt') return f:read(3), f:read(0), f:seek(), f:seek('end'), f:read(1), f:read(0), f:read('*a'), f:read('*a') end)()
+--> "one", "", 3, 14, nil, nil, "", ""
+
+(function() local f=io.open('in.txt') f:seek('set',8) return f:read('*n','*n','*n') end)()
+--> 3.5, 4, nil
+
+(function() local f=io.open('in.txt') return f:write('x') end)()
+--! nil, "file in.txt is opened for only reading.", 1 because the message is worded differently
+--> nil, "Bad file descriptor", 9
+
+(function() local f=io.open(os.tmpname(),'w') local a=f:write('a',1,2.5) f:close() return io.type(a) end)()
+--> nil
+
+(function() local f=io.open(os.tmpname(),'w') f:write('a') f:close() return f:lines() end)()
+--> error
+
+(function() local f=io.open('in.txt') return f:close() end)()
+--> true
+
+(function() local n=0 for l in io.lines('in.txt') do n=n+1 end return n end)()
+--> 3
+
+-- # numbers
+
+tostring(1e15), tostring(1e16), tostring(1e100), tostring(0.1), tostring(1/3), tostring(-0.0), tostring(123456789012345678)
+--! "1000000000000000", "10000000000000000", "1e+100", "0.1", "0.3333333333333333", "0", "123456789012345680" because numbers print with every digit, and integers never as 1e+15
+--> "1e+15", "1e+16", "1e+100", "0.1", "0.33333333333333", "-0", "1.2345678901235e+17"
+
+tostring(1/0), tostring(-1/0)
+--> "inf", "-inf"
+
+2^53, 1e14, 100000000000000, 3.0, 3.14159265358979
+--! 9007199254740992, 100000000000000, 100000000000000, 3, 3.14159265358979 because numbers print with every digit, and integers never as 1e+15
+--> 9.007199254741e+15, 1e+14, 1e+14, 3, 3.1415926535898
+
+tonumber('0x10'), tonumber(' 10 '), tonumber('10a'), tonumber('1e1'), tonumber(''), tonumber(' '), tonumber('0x'), tonumber('1 2')
+--> 16, 10, nil, 10, nil, nil, nil, nil
+
+tonumber('10',2), tonumber('ff',16), tonumber('zz',36), tonumber('8',8), tonumber('7fffffff',16), tonumber('-ff',16)
+--> 2, 255, 1295, nil, 2147483647, -255
+
+tonumber(nil)
+--> nil
+
+tonumber()
+--> error
+
+tonumber('.5'), tonumber('5.'), tonumber('inf'), tonumber('nan'), tonumber('1_000'), tonumber('0b11')
+--> 0.5, 5, inf, nan, nil, 3
+
+5 % 3, -5 % 3, 5 % -3, -5 % -3, 5.5 % 2, 5 % 0 ~= 5 % 0
+--> 2, 1, -1, -2, 1.5, true
+
+5 % math.huge, -5 % math.huge
+--! 5, inf because this is what Lua 5.3 gives, which is more useful
+--> nan, nan
+
+'10' + 5, '3' * '4', 10 .. 20
+--> 15, 12, "1020"
+
+'abc' + 1
+--> error
+
+{} .. 'a'
+--> error
+
+1 < '2'
+--> error
+
+{} < {}
+--> error
+
+nil .. 'a'
+--> error
+
+#'abc', #{1,2,3}
+--> 3, 3
+
+-- # strings
+
+('x'):rep(3), ('x'):rep(0), ('x'):rep(-1)
+--> "xxx", "", ""
+
+('hello'):sub(2,-2), ('hello'):sub(-3), ('hello'):sub(0), ('hello'):sub(10), ('hello'):sub(2,1)
+--> "ell", "llo", "hello", "", ""
+
+('hello'):byte(1,-1), ('hello'):byte(10)
+--> 104
+
+string.char(), string.char(65,66)
+--> "", "AB"
+
+string.char(256)
+--> error
+
+string.char(-1)
+--> error
+
+('hello world'):find('o w'), ('hello'):find('l+'), ('a.b'):find('.',1,true), ('abc'):find('b',-1), ('abc'):find('',10), ('abc'):find('',4)
+--> 5, 3, 2, nil, 4, 4, 3
+
+('abc'):find('[a-'), 1
+--> error
+
+('abc'):find('%')
+--> error
+
+('abc'):match('(a)(b)(c)'), ('abc'):match('()b()')
+--> "a", 2, 3
+
+('abc'):match('(')
+--> error
+
+('abc'):gsub('%w','%0%0'), ('abc'):gsub('','-'), ('hello world'):gsub('o','0',1)
+--> "aabbcc", "-a-b-c-", "hell0 world", 1
+
+('abc'):gsub('%w','%2')
+--> error
+
+('abc'):gsub('%w',{a='1',b=true})
+--> error
+
+('abc'):gsub('%w',function(c) if c=='b' then return false end return c:upper() end)
+--> "AbC", 3
+
+('abc'):gsub('%w',function(c) return {} end)
+--> error
+
+('$name is $x'):gsub('%$(%w+)',{name='bob'})
+--> "bob is $x", 2
+
+('f(a(b)c)d'):match('%b()'), ('THE (quick) fox'):find('%((%a+)%)')
+--> "(a(b)c)", 5, 11, "quick"
+
+('hello'):gsub('l','%%'), ('x = 1'):match('^(%w+)%s*=%s*(%w+)$')
+--> "he%%o", "x", "1"
+
+('THE quick'):gsub('%f[%a]%a+','X')
+--> "X X", 2
+
+(function() local t={} for k,v in ('a=1, b=2'):gmatch('(%w+)=(%w+)') do t[#t+1]=k..v end return table.concat(t,'|') end)()
+--> "a1|b2"
+
+('%d'):format(3.7)
+--> "3"
+
+('%5d|%-5d|%05d|%+d'):format(42,42,42,42)
+--> "   42|42   |00042|+42"
+
+('%5.2f|%g|%g|%g|%e'):format(3.14159,1e20,0.1,100000,12345.678)
+--> " 3.14|1e+20|0.1|100000|1.234568e+04"
+
+('%x|%X|%o|%c|%%'):format(255,255,8,65)
+--> "ff|FF|10|A|%"
+
+('%q'):format('a\n"b"\\\0c')
+--! ""a\\10\"b\"\\\000c"" because control characters are written as Lua 5.1 does
+--> ""a\\10\"b\"\\\0c""
+
+('%s|%10s|%-10s|%.2s'):format('abc','abc','abc','abc')
+--> "abc|       abc|abc       |ab"
+
+('%s'):format(nil), ('%s %s'):format(true,1)
+--> "nil", "true 1"
+
+('%s'):format()
+--> error
+
+('%d'):format('x')
+--> error
+
+('%d'):format('10')
+--> "10"
+
+('%y'):format(1)
+--> error
+
+('%i'):format(42), ('%u'):format(42)
+--> "42", "42"
+
+('%a'):format(1)
+--> "0x1p+0"
+
+('%5s'):format(true)
+--> " true"
+
+('abc'):reverse(), ('aBc'):upper(), ('aBc'):lower(), ('abc'):len()
+--> "cba", "ABC", "abc", 3
+
+-- # tables
+
+table.concat({1,2,3},','), table.concat({},','), table.concat({1,2,3},',',2,3), table.concat({1,2,3},',',3,2)
+--> "1,2,3", "", "2,3", ""
+
+table.concat({1,{},3})
+--> error
+
+table.concat({1,2,nil,4},',',1,4)
+--> error
+
+(function() local t={1,2,3} return table.remove(t), table.remove(t,1), #t, table.remove({}) end)()
+--> 3, 1, 1
+
+(function() local t={1,2,3} table.insert(t,2,9) return unpack(t) end)()
+--> 1, 9, 2, 3
+
+table.insert({1},1,2,3)
+--> error
+
+table.insert({1})
+--> error
+
+table.insert(nil,1)
+--> error
+
+(function() local t={3,1,2} table.sort(t) return unpack(t) end)()
+--> 1, 2, 3
+
+(function() local t={3,1,2} table.sort(t,function(a,b) return a>b end) return unpack(t) end)()
+--> 3, 2, 1
+
+table.sort({1,'a'})
+--> error
+
+unpack({1,2,3}), unpack({1,2,3},2), (unpack({},1,2))
+--> 1, 2, nil
+
+unpack({1,2},1,3)
+--> 1, 2, nil
+
+table.maxn({1,2,[10]=1})
+--> 10
+
+select('#'), select('#',nil,nil), select(2,'a','b','c'), select(-1,'a','b')
+--> 0, 2, "b", "b"
+
+select(0)
+--> error
+
+select(-5,1)
+--> error
+
+-- # math
+
+math.floor(-3.5), math.ceil(-3.5), math.fmod(-5,3), math.modf(-3.7), math.max(1,3,2), math.min(3,1)
+--> -4, -3, -2, -3, 3, 1
+
+math.max()
+--> error
+
+math.floor('a')
+--> error
+
+math.floor()
+--> error
+
+math.huge, -math.huge, math.pi, math.sqrt(2), math.abs(-3)
+--! inf, -inf, 3.141592653589793, 1.4142135623730951, 3 because numbers print with every digit
+--> inf, -inf, 3.1415926535898, 1.4142135623731, 3
+
+math.ldexp(1,4), math.frexp(8), math.log10(100), math.deg(math.pi), math.pow(2,10)
+--> 16, 0.5, 2, 180, 1024
+
+-- # basic functions and errors
+
+type(nil), type(print), type(io.stdout), type(coroutine.create(print))
+--> "nil", "function", "userdata", "thread"
+
+type()
+--> error
+
+pcall(error), pcall(error,nil), pcall(error,{}) == false
+--> false, false, true
+
+pcall(error,'x'), pcall(error,'x',0), pcall(error,'x',2)
+--> false, false, false, "case:1: x"
+
+pcall(function() error('msg') end)
+--> false, "case:1: msg"
+
+pcall(function() error('msg',0) end)
+--> false, "msg"
+
+pcall(function() error({code=1}) end) == false
+--> true
+
+pcall(function() local x x.y=1 end)
+--! false, "case:1: attempt to index a nil value (local 'x') with key 'y'" because the message is worded differently
+--> false, "case:1: attempt to index local 'x' (a nil value)"
+
+pcall(function() local x x.y.z=1 end)
+--! false, "case:1: attempt to index a nil value (local 'x') with key 'y'" because the message is worded differently
+--> false, "case:1: attempt to index local 'x' (a nil value)"
+
+pcall(function() undefinedfn() end)
+--! false, "case:1: attempt to call a nil value (global 'undefinedfn')" because the message is worded differently
+--> false, "case:1: attempt to call global 'undefinedfn' (a nil value)"
+
+pcall(function() local t={} t.a.b() end)
+--! false, "case:1: attempt to index a nil value (field 'a') with key 'b'" because the message is worded differently
+--> false, "case:1: attempt to index field 'a' (a nil value)"
+
+pcall(function() local t={} t:nope() end)
+--! false, "case:1: attempt to call a nil value (method 'nope')" because the message is worded differently
+--> false, "case:1: attempt to call method 'nope' (a nil value)"
+
+pcall(function() return #5 end)
+--! false, "case:1: __len undefined" because the message is worded differently
+--> false, "case:1: attempt to get length of a number value"
+
+pcall(function() return -{} end)
+--! false, "case:1: __unm undefined" because the message is worded differently
+--> false, "case:1: attempt to perform arithmetic on a table value"
+
+pcall(function() local t={} t[nil]=1 end)
+--> false, "case:1: table index is nil"
+
+pcall(function() local t={} t[0/0]=1 end)
+--> false, "case:1: table index is NaN"
+
+xpcall(function() error('a',0) end, function(e) return e..'!' end)
+--> false, "a!"
+
+xpcall(function(...) return ... end, print, 1, 2)
+--> true, 1, 2
+
+assert(false)
+--> error
+
+assert(nil,'m')
+--> error
+
+assert(1,2,3)
+--> 1, 2, 3
+
+assert()
+--> error
+
+assert(false,{}) 
+--> error
+
+rawequal({}, {}), rawequal(1,1), rawget({5},1)
+--> false, true, 5
+
+next({}), next({1}), next({},nil)
+--> nil, 1, nil
+
+next({},'x')
+--> error
+
+setmetatable(1,{})
+--> error
+
+setmetatable({},1)
+--> error
+
+getmetatable('').__index == string, getmetatable({}), getmetatable(setmetatable({},{__metatable='locked'}))
+--> true, nil, "locked"
+
+setmetatable(setmetatable({},{__metatable='locked'}),{})
+--> error
+
+tostring(setmetatable({},{__tostring=function() return 'hi' end}))
+--> "hi"
+
+tostring(setmetatable({},{__tostring=function() return 1 end}))
+--> 1
+
+#setmetatable({},{__len=function() return 5 end})
+--! 5 because tables have __len, as in Lua 5.2
+--> 0
+
+(function() local r={} for k,v in pairs({a=1}) do r[1]=k r[2]=v end return r[1],r[2] end)()
+--> "a", 1
+
+(function() local n=0 for i,v in ipairs({1,2,nil,4}) do n=n+1 end return n end)()
+--> 2
+
+ipairs()
+--> error
+
+pairs(nil)
+--> error
+
+(function() for i=1,3,0 do return 'looped' end return 'none' end)()
+--! "none" because it would loop forever
+--> "looped"
+
+(function() local s='' for i=3,1,-1 do s=s..i end for i=1,0 do s=s..'x' end for i=0.5,2 do s=s..'|'..i end return s end)()
+--> "321|0.5|1.5"
+
+(function() for i='a',2 do end end)()
+--> error
+
+loadstring('x=')
+--! nil, "<string> at EOF:   syntax error\10" because the message is worded differently
+--> nil, "[string "x="]:1: unexpected symbol near '<eof>'"
+
+loadstring('return 1+1')()
+--> 2
+
+loadstring('for')
+--! nil, "<string> at EOF:   syntax error\10" because the message is worded differently
+--> nil, "[string "for"]:1: '<name>' expected near '<eof>'"
+
+load(function() return nil end)
+--> <function>
+
+(function() local n=0 return load(function() n=n+1 return ({'return ','7'})[n] end)() end)()
+--> 7
+
+dofile('nope.lua')
+--> error
+
+loadfile('nope.lua')
+--! nil, "can not open file: nope.lua" because the message is worded differently
+--> nil, "cannot open nope.lua: No such file or directory"
+
+require('nope_mod') == nil
+--> error
+
+-- # coroutines
+
+coroutine.resume(coroutine.create(function(a) local b=coroutine.yield(a+1) return b*2 end),1)
+--> true, 2
+
+(function() local c=coroutine.create(function() error('x',0) end) return coroutine.resume(c), coroutine.status(c), coroutine.resume(c) end)()
+--! false, "dead", false, "can not resume a dead thread" because the message is worded differently
+--> false, "dead", false, "cannot resume dead coroutine"
+
+(function() local f=coroutine.wrap(function() return 1 end) f() return pcall(f) end)()
+--! false, "case:1: can not resume a dead thread" because the message is worded differently
+--> false, "cannot resume dead coroutine"
+
+coroutine.yield(1)
+--> error
+
+coroutine.running()
+--> nil
+
+(function() local c=coroutine.wrap(function() return pcall(function() coroutine.yield(5) error('e',0) end) end) return c(), c() end)()
+--> 5, false, "e"
+
+-- # dates and os
+
+os.time({year=2020,month=1,day=2,hour=12}) - os.time({year=2020,month=1,day=1,hour=12}), os.date('!%Y-%m-%d %H:%M:%S',0)
+--> 86400, "1970-01-01 00:00:00"
+
+os.date('!*t',86400).day, os.date('!%A %B %j %p %y %a %b %d %I',0)
+--> 2, "Thursday January 001 AM 70 Thu Jan 01 12"
+
+os.date('!%c|%x|%X',0)
+--> "Thu Jan  1 00:00:00 1970|01/01/70|00:00:00"
+
+os.time({year=2020})
+--> error
+
+os.date('%Y-%m-%d %H', os.time({year=2020,month=14,day=35,hour=0}))
+--> "2021-03-07 00"
+
+os.remove('nope'), 1
+--> nil, 1
+
+os.rename('nope','x')
+--! nil, "rename nope x: no such file or directory", 2 because the message is worded differently
+--> nil, "nope: No such file or directory", 2
+
+os.getenv('NOPE_X'), type(os.clock()), type(os.tmpname())
+--> nil, "number", "string"
+
+os.difftime(5,3)
+--> 2
+
+-- # the language and the rest
+
+string.format('%-5s|',1), ('x'):rep(2,',')
+--> "1    |", "x,x"
+
+(function() local a,b,c=(function() return 1,2,3 end)() return a,b,c end)()
+--> 1, 2, 3
+
+((function() return 1,2,3 end)())
+--> 1
+
+(function(...) return select('#',...), ... end)(nil,nil)
+--> 2, nil, nil
+
+1 and 2, nil and 1, false or 'x', not nil, 1==1.0, '1'==1, 0 and 'zero'
+--> 2, nil, "x", true, true, false, "zero"
+
+2^3^2, -2^2, 1 .. 2 == '12', 7/2, not 1 == 2
+--> 512, -4, true, 3.5, false
+
+'\65\066\n', "a\
+b"
+--> "AB\10", "a\10b"
+
+[[
+first newline]], [==[a]]b]==]
+--> "first newline", "a]]b"
+
+0x10, 0xA, 1e2, .5
+--> 16, 10, 100, 0.5
+
+gcinfo ~= nil, collectgarbage('count') > 0, collectgarbage('step') ~= nil, collectgarbage()
+--> true, true, true, 0
+
+collectgarbage('bogus')
+--> error
+
+string.dump ~= nil and type(string.dump(function() end))
+--! error because string.dump isn't supported
+--> "string"
+
+newproxy ~= nil, setfenv ~= nil, getfenv ~= nil, module ~= nil
+--> true, true, true, true
+
+tostring(print):match('^%a+'), tostring({}):match('^%a+'), tostring(io.stdout):match('^%a+')
+--> "function", "table", "file"
+
+('x'):bad()
+--> error
+
+('abc').len, ('abc').nope
+--> <function>, nil
+
+('\0a\0'):len(), ('a\0b'):find('\0',1,true), ('a\0b'):find('%z')
+--> 3, 2, 2, 2
+
+('äö'):len(), ('äö'):upper()
+--> 4, "\195\164\195\182"
+
+string.find('a\nb','.-b'), ('abc'):match('.-$'), ('  x '):match('^%s*(.-)%s*$')
+--> 1, "abc", "x"
+
+('a,b,,c'):gsub(',',';'), ('abc'):gsub('.',{a=1}), ('abc'):gsub('(a)(b)','%2%1')
+--> "a;b;;c", "1bc", "bac", 1
+
+('x'):find('x',nil), ('abc'):sub('2'), ('abc'):rep('2')
+--> 1, "bc", "abcabc"
+
+table.getn({1,2}), (function() local t={n=5} return #t end)()
+--> 2, 0
+
+debug.traceback('x'):match('^x\nstack traceback:'), type(debug.getinfo(1)), debug.getinfo(print).what
+--! "x\10stack traceback:", "table", "G" because functions are written in Go
+--> "x\10stack traceback:", "table", "C"
+
+
+--> 
+
+-- # found while fixing these
+
+('é'):upper(), ('%5s|%-4s|%.1s'):format('é', 'é', 'ab')
+--> "\195\169", "   \195\169|\195\169  |a"
+
+('%x|%#x|%#x|%+5d|% d|%.3d|%05.1f'):format(-1, 255, 0, 3, 4, 5, 2.25)
+--> "ffffffffffffffff|0xff|0|   +3| 4|005|002.2"
+
+('%f|%5.1f|%g|%05f|%+f'):format(1/0, -1/0, 0/0, 1/0, 1/0)
+--> "inf| -inf|nan|  inf|+inf"
+
+('%q'):format('\r'), ('%q'):format(1.5)
+--! ""\r"", ""1.5"" because control characters are written as Lua 5.1 does
+--> ""\13"", ""1.5""
+
+('%'):format()
+--> error
+
+('%123d'):format(1)
+--> error
+
+('%d'):format(3.99), ('%i'):format(-3.99), ('%5c|'):format(65)
+--> "3", "-3", "    A|"
+
+tonumber('0x1p4'), tonumber('0x.8'), tonumber('010'), tonumber('1e400'), tonumber('-0x10'), tonumber('.'), tonumber('1e'), tonumber('0x')
+--> 16, 0.5, 10, inf, -16, nil, nil, nil
+
+tonumber(10, 2), tonumber('1e3', 10), tonumber('0x10', 10), tonumber('1.5', 16), tonumber('0xff', 16)
+--> 2, 1000, 16, nil, 255
+
+tonumber('1', 99)
+--> error
+
+'010' + 1, '0x10' + 0, ' 5 ' * 2
+--> 11, 16, 10
+
+('abc'):find('', 2), ('abc'):find('b', 10, true), ('abc'):match('()', 10)
+--> 2, nil, 4
+
+('a'):find('%f')
+--> error
+
+('a'):find('%b')
+--> error
+
+('a'):gsub('a', true)
+--> error
+
+('a'):gsub('a', '%z')
+--> "z", 1
+
+('aaa'):gsub('a', 'b', 0), ('aaa'):gsub('a', 'b', -1), ('aaa'):gsub('a', 1)
+--> "aaa", "aaa", "111", 3
+
+('aaa aa a aaa a'):gsub('%f[%w]a', 'x'), ('[[]] [][] [[[['):gsub('%f[[].', 'x'), ('function'):gsub('%f[^\1-\255]', '.')
+--> "xaa xa x xaa x", "x[]] x]x] x[[[", "function.", 1
+
+('x'):rep(1e10)
+--> error
+
+os.date('!%c|%D|%e|%F|%h|%j|%n|%r|%R|%t|%T|%u|%U|%V|%w|%W|%C|%G|%g|%%', 86400 * 400)
+--> "Fri Feb  5 00:00:00 1971|02/05/71| 5|1971-02-05|Feb|036|\10|12:00:00 AM|00:00|\9|00:00:00|5|05|05|5|05|19|1971|71|%"
+
+os.date('!*t', 86400 * 40).yday, os.date('!*t', 0).isdst, os.date('!*t', 0).wday
+--> 41, false, 5
+
+table.foreach({ a = 1 }, function(k, v) return k .. v end), table.foreachi({ 7, 8 }, function(i, v) if i == 2 then return v end end)
+--> "a1", 8
+
+table.maxn({ [2.5] = 1 }), table.maxn({ [1e10] = 1 })
+--> 2.5, 10000000000
+
+(function() local s = 0 for i = '3', '1', '-1' do s = s + i end return s end)()
+--> 6
+
+load(function() error('x', 0) end)
+--> nil, "x"
+
+os.setlocale(), os.setlocale('C'), os.setlocale('nope')
+--> "C", "C", nil
+
+(function() local t = {} for i = 1, 30000 do t[i] = i end local r = loadstring('return {' .. table.concat(t, ',') .. '}')() return #r, r[25551], r[30000] end)()
+--> 30000, 25551, 30000
+
+-- # yielding inside of pcall and xpcall
+
+c = create(function() local ok, e = pcall(function() yield(5) error('e', 0) end) return ok, e end)
+show(resume(c)) show(resume(c)) show(status(c))
+--> true, 5 | true, false, "e" | "dead"
+
+c = wrap(function() local ok, v = pcall(function() return yield(5) end) return 'after', ok, v end) show(c()) show(c('back'))
+--> 5 | "after", true, "back"
+
+c = wrap(function() local a, b, d = yield(1) return a, b, d end) c() show(c('only'))
+--> "only", nil, nil
+
+c = wrap(function() return pcall(yield, 1, 2) end) show(c()) show(c(3, 4))
+--> 1, 2 | true, 3, 4
+
+c = wrap(pcall) show(c(yield, 1)) show(c(9))
+--> 1 | true, 9
+
+c = wrap(pcall) show(c(error, 'x'))
+--> false, "x"
+
+c = wrap(function() return pcall(pcall, pcall, function(...) return yield(...) end, 7) end) show(c()) show(c('r'))
+--> 7 | true, true, true, "r"
+
+c = wrap(function() local r = { xpcall(function(...) local x = yield(...) error('bad' .. x, 0) end, function(e) return 'h:' .. e end, 'arg') } return unpack(r) end) show(c()) show(c('q'))
+--> "arg" | false, "h:badq"
+
+c = wrap(function() -- upvalues stay shared
+  local n = 0 local function inc() n = n + 1 end
+  pcall(function() inc() yield() error('x') end) inc() n = n + 10 inc() return n end) c() show(c())
+--> 13
+
+c = wrap(function() for i = 1, 3 do local ok, e = pcall(function() local j = i * 2 local f = function() return j end yield(i) j = j + 1 if i == 2 then error({ f }) end return f() end) if ok then yield(e) else yield(e[1]()) end end return 'done' end)
+for i = 1, 7 do show(c()) end
+--> 1 | 3 | 2 | 5 | 3 | 7 | "done"
+
+c = wrap(function() local ok, e = pcall(function() local ok, e = pcall(function() yield(1) error('in', 0) end) yield(e) error('out', 0) end) return ok, e end) show(c()) show(c()) show(c())
+--> 1 | "in" | false, "out"
+
+c = wrap(function() local ok, e = pcall(table.sort, { 3, 2, 1 }, function(a, b) local ok, e = pcall(error, 'n', 0) if e ~= 'n' then error('?') end return a < b end) return ok, e, pcall(yield, 'y') end) show(c()) show(c(1))
+--> "y" | true, nil, true, 1
+
+c = wrap(function() local function f(n) if n == 0 then yield('deep') error('d', 0) end local r = { pcall(f, n - 1) } return #r, r[1], r[2] end return f(50) end) show(c()) show(c())
+--> "deep" | 4, true, 4
+
+c = create(function() local function f() return 1 + f() end local ok, e = pcall(f) yield(ok) return (tostring(e):find('stack overflow')) ~= nil end) show(resume(c)) show(resume(c))
+--> true, false | true, true
+
+c = create(function() pcall(yield, 1) error('E', 0) end) resume(c) show(resume(c)) show(status(c), (resume(c)))
+--> false, "E" | "dead", false
+
+local w = wrap(function() error('E', 0) end) show(pcall(w)) show((pcall(w))) show(running())
+--> false, "E" | false | nil
+
+show(wrap(math.abs)(-1))
+--> 1
+
+c = create(function() return yield(1) end) show(resume(c)) show(resume(c, 7, 8)) show(status(c))
+--> true, 1 | true, 7, 8 | "dead"
+
+local a a = create(function() local b = create(function() return status(a), (resume(a)) end) return resume(b) end) show(resume(a))
+--> true, true, "normal", false
+
+show((pcall(yield, 1)))
+--> false
+
+c = wrap(function() local t = { yield(1, 2) } local x = (yield()) local y = yield() or 'none' return #t, x, y end) c() c(1, nil, 3) c() show(c())
+--! 3, nil, "none" because both are a length of a table with a hole
+--> 1, nil, "none"
+
+c = wrap(function() local w2 = wrap(function() pcall(yield, 'i') yield('j') error('k', 0) end) yield(w2()) yield(w2()) return pcall(w2) end) show(c()) show(c()) show(c())
+--> "i" | "j" | false, "k"
+
+c = wrap(function() return select('#', pcall(function() return yield() end)) end) c() show(c()) 
+c = wrap(function() return select('#', pcall(function() return yield() end)) end) c() show(c(nil, nil))
+--> 1 | 3
+
+c = wrap(function() local s = 0 for i = 1, 20000 do local ok, v = pcall(function(x) if x % 3 == 0 then yield() end if x % 5 == 0 then error(x) end return x end, i) if ok then s = s + v end end return s end) local r repeat r = c() until r show(r)
+--> 160000000

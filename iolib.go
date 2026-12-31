@@ -2,6 +2,7 @@ package lua
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -253,7 +254,7 @@ errreturn:
 	file.AbandonReadBuffer()
 	L.Push(LNil)
 	L.Push(LString(err.Error()))
-	L.Push(LNumber(1)) // C-Lua compatibility: Original Lua pushes errno to the stack
+	L.Push(errorNumber(err))
 	return 3
 }
 
@@ -261,10 +262,8 @@ func fileCloseAux(L *LState, file *lFile) int {
 	file.closed = true
 	var err error
 	if file.writer != nil {
-		if bwriter, ok := file.writer.(*bufio.Writer); ok {
-			if err = bwriter.Flush(); err != nil {
-				goto errreturn
-			}
+		if err = flushWriter(file.writer); err != nil {
+			goto errreturn
 		}
 	}
 	file.AbandonReadBuffer()
@@ -308,12 +307,10 @@ func fileFlushAux(L *LState, file *lFile) int {
 	}
 	errorIfFileIsClosed(L, file)
 
-	if bwriter, ok := file.writer.(*bufio.Writer); ok {
-		if err := bwriter.Flush(); err != nil {
-			L.Push(LNil)
-			L.Push(LString(err.Error()))
-			return 2
-		}
+	if err := flushWriter(file.writer); err != nil {
+		L.Push(LNil)
+		L.Push(LString(err.Error()))
+		return 2
 	}
 	L.Push(LTrue)
 	return 1
@@ -360,14 +357,10 @@ func fileReadAux(L *LState, file *lFile, idx int) int {
 			for _, opt := range options[1:] {
 				switch opt {
 				case 'n':
-					var v LNumber
-					_, err = fmt.Fscanf(file.reader, LNumberScanFormat, &v)
-					if err == io.EOF {
+					v, ok := readBufioNumber(file.reader)
+					if !ok {
 						L.Push(LNil)
 						goto normalreturn
-					}
-					if err != nil {
-						goto errreturn
 					}
 					L.Push(v)
 				case 'a':
@@ -405,7 +398,7 @@ normalreturn:
 errreturn:
 	L.Push(LNil)
 	L.Push(LString(err.Error()))
-	L.Push(LNumber(1)) // C-Lua compatibility: Original Lua pushes errno to the stack
+	L.Push(errorNumber(err))
 	return 3
 }
 
@@ -468,13 +461,13 @@ func fileLinesIter(L *LState) int {
 	} else {
 		file = L.Get(UpvalueIndex(2)).(*LUserData).Value.(*lFile)
 	}
-	buf, _, err := file.reader.ReadLine()
+	buf, err, isEOF := readBufioLine(file.reader)
 	if err != nil {
-		if err == io.EOF {
-			L.Push(LNil)
-			return 1
-		}
 		L.RaiseError("%s", err.Error())
+	}
+	if isEOF {
+		L.Push(LNil)
+		return 1
 	}
 	L.Push(LString(string(buf)))
 	return 1
@@ -483,6 +476,7 @@ func fileLinesIter(L *LState) int {
 func fileLines(L *LState) int {
 	file := checkFile(L)
 	ud := L.CheckUserData(1)
+	errorIfFileIsClosed(L, file)
 	if n := fileIsReadable(L, file); n != 0 {
 		return 0
 	}
@@ -494,16 +488,20 @@ func fileRead(L *LState) int {
 	return fileReadAux(L, checkFile(L), 2)
 }
 
-var filebufOptions = []string{"no", "full"}
+var filebufOptions = []string{"no", "full", "line"}
 
 func fileSetVBuf(L *LState) int {
 	var err error
 	var writer io.Writer
 	file := checkFile(L)
-	if n := fileIsWritable(L, file); n != 0 {
-		return n
+	errorIfFileIsClosed(L, file)
+	mode := L.CheckOption(2, filebufOptions)
+	if file.writer == nil { // there's nothing to buffer
+		L.Push(LTrue)
+		return 1
 	}
-	switch filebufOptions[L.CheckOption(2, filebufOptions)] {
+	flushWriter(file.writer)
+	switch filebufOptions[mode] {
 	case "no":
 		switch file.Type() {
 		case lFileFile:
@@ -514,7 +512,7 @@ func fileSetVBuf(L *LState) int {
 				goto errreturn
 			}
 		}
-	case "full", "line": // TODO line buffer not supported
+	case "full", "line":
 		bufsize := L.OptInt(3, fileDefaultWriteBuffer)
 		switch file.Type() {
 		case lFileFile:
@@ -527,12 +525,34 @@ func fileSetVBuf(L *LState) int {
 			file.writer = bufio.NewWriterSize(writer, bufsize)
 		}
 	}
+	if bwriter, ok := file.writer.(*bufio.Writer); ok && filebufOptions[mode] == "line" {
+		file.writer = &lineWriter{bwriter}
+	}
 	L.Push(LTrue)
 	return 1
 errreturn:
 	L.Push(LNil)
 	L.Push(LString(err.Error()))
 	return 2
+}
+
+// lineWriter writes what's buffered after each line.
+type lineWriter struct{ *bufio.Writer }
+
+func (w *lineWriter) Write(data []byte) (int, error) {
+	n, err := w.Writer.Write(data)
+	if err == nil && bytes.IndexByte(data, '\n') >= 0 {
+		err = w.Flush()
+	}
+	return n, err
+}
+
+// flushWriter writes what a file has buffered.
+func flushWriter(w io.Writer) error {
+	if w, ok := w.(interface{ Flush() error }); ok {
+		return w.Flush()
+	}
+	return nil
 }
 
 func ioInput(L *LState) int {
@@ -581,16 +601,16 @@ func ioLinesIter(L *LState) int {
 		file = L.Get(UpvalueIndex(2)).(*LUserData).Value.(*lFile)
 		toclose = true
 	}
-	buf, _, err := file.reader.ReadLine()
+	buf, err, isEOF := readBufioLine(file.reader)
 	if err != nil {
-		if err == io.EOF {
-			if toclose {
-				fileCloseAux(L, file)
-			}
-			L.Push(LNil)
-			return 1
-		}
 		L.RaiseError("%s", err.Error())
+	}
+	if isEOF {
+		if toclose {
+			fileCloseAux(L, file)
+		}
+		L.Push(LNil)
+		return 1
 	}
 	L.Push(LString(string(buf)))
 	return 1
@@ -606,13 +626,22 @@ func ioLines(L *LState) int {
 	path := L.CheckString(1)
 	ud, err := newFile(L, nil, path, os.O_RDONLY, os.FileMode(0600), false, true)
 	if err != nil {
-		return 0
+		L.RaiseError("%s", err.Error())
 	}
 	L.Push(L.NewClosure(ioLinesIter, L.Get(UpvalueIndex(1)), ud))
 	return 1
 }
 
 var ioOpenOpions = []string{"r", "rb", "w", "wb", "a", "ab", "r+", "rb+", "w+", "wb+", "a+", "ab+"}
+
+// errorNumber returns the errno of an error, or 1 if it doesn't have one.
+func errorNumber(err error) LNumber {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return LNumber(errno)
+	}
+	return 1
+}
 
 func ioOpenFile(L *LState) int {
 	path := L.CheckString(1)
@@ -643,7 +672,7 @@ func ioOpenFile(L *LState) int {
 	if err != nil {
 		L.Push(LNil)
 		L.Push(LString(err.Error()))
-		L.Push(LNumber(1)) // C-Lua compatibility: Original Lua pushes errno to the stack
+		L.Push(errorNumber(err))
 		return 3
 	}
 	L.Push(file)

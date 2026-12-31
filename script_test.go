@@ -1,9 +1,9 @@
 package lua
 
 import (
-	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,7 +11,7 @@ import (
 	"github.com/taybart/midnight/parse"
 )
 
-const maxMemory = 40
+const maxMemory = 500 // in MB, verybig.lua and gc.lua need more than 40
 
 var gluaTests []string = []string{
 	"base.lua",
@@ -26,61 +26,43 @@ var gluaTests []string = []string{
 	"goto.lua",
 }
 
-var luaTests []string = []string{
-	"attrib.lua",
-	"calls.lua",
-	"closure.lua",
-	"constructs.lua",
-	"events.lua",
-	"literals.lua",
-	"locals.lua",
-	"math.lua",
-	"sort.lua",
-	"strings.lua",
-	"vararg.lua",
-	"pm.lua",
-	"files.lua",
-}
-
-func testScriptCompile(t *testing.T, script string) {
-	file, err := os.Open(script)
+func testScriptCompile(t *testing.T, script, source string) {
+	chunk, err := parse.Parse(strings.NewReader(source), script)
 	if err != nil {
 		t.Fatal(err)
-		return
-	}
-	chunk, err2 := parse.Parse(file, script)
-	if err2 != nil {
-		t.Fatal(err2)
-		return
 	}
 	parse.Dump(chunk)
-	proto, err3 := Compile(chunk, script)
-	if err3 != nil {
-		t.Fatal(err3)
-		return
+	proto, err := Compile(chunk, script)
+	if err != nil {
+		t.Fatal(err)
 	}
-	nop := func(s string) {}
-	nop(proto.String())
+	_ = proto.String()
 }
 
 func testScriptDir(t *testing.T, tests []string, directory string) {
 	if err := os.Chdir(directory); err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	defer os.Chdir("..")
 	for _, script := range tests {
-		fmt.Printf("testing %s/%s\n", directory, script)
-		testScriptCompile(t, script)
-		L := NewState(Options{
-			RegistrySize:        1024 * 20,
-			CallStackSize:       1024,
-			IncludeGoStackTrace: true,
+		t.Run(script, func(t *testing.T) {
+			source := readTestScript(t, script)
+			testScriptCompile(t, script, source)
+			L := NewState(Options{
+				RegistrySize:        1024 * 20,
+				CallStackSize:       1024,
+				IncludeGoStackTrace: true,
+			})
+			defer L.Close()
+			L.SetMx(maxMemory)
+			fn, err := L.Load(strings.NewReader(source), script)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := runTestScript(L, fn, script); err != nil {
+				t.Error(err)
+			}
 		})
-		L.SetMx(maxMemory)
-		if err := L.DoFile(script); err != nil {
-			t.Error(err)
-		}
-		L.Close()
 	}
 }
 

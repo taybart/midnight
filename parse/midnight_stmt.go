@@ -10,8 +10,9 @@ import (
 /* Assignments {{{ */
 
 func (p *midnightParser) assignmentChain() *midnightChain {
+	start := p.index
 	if p.is("(") {
-		chain := p.indexChain(p.parenthesizedExpression())
+		chain := p.indexChain(p.parenthesizedExpression(), start)
 		if chain.chainLen == 0 {
 			if p.cur.Type == midnightEOF {
 				p.throwEOF("unexpected eof")
@@ -27,7 +28,7 @@ func (p *midnightParser) assignmentChain() *midnightChain {
 	if !isModule && p.cur.Type == midnightWord {
 		name = p.cur.Value
 	}
-	chain := p.indexChain(p.nameExpr(line))
+	chain := p.indexChain(p.nameExpr(line), start)
 	switch {
 	case chain.isCall:
 	case !isModule && chain.chainLen == 0:

@@ -100,9 +100,42 @@ func (fs *flagScanner) Next() (byte, bool) {
 }
 
 var cDateFlagToGo = map[byte]string{
-	'a': "mon", 'A': "Monday", 'b': "Jan", 'B': "January", 'c': "02 Jan 06 15:04 MST", 'd': "02",
-	'F': "2006-01-02", 'H': "15", 'I': "03", 'm': "01", 'M': "04", 'p': "PM", 'P': "pm", 'S': "05",
-	'x': "15/04/05", 'X': "15:04:05", 'y': "06", 'Y': "2006", 'z': "-0700", 'Z': "MST"}
+	'a': "Mon", 'A': "Monday", 'b': "Jan", 'B': "January", 'c': "Mon Jan _2 15:04:05 2006", 'd': "02",
+	'D': "01/02/06", 'e': "_2", 'F': "2006-01-02", 'h': "Jan", 'H': "15", 'I': "03", 'm': "01", 'M': "04",
+	'p': "PM", 'P': "pm", 'r': "03:04:05 PM", 'R': "15:04", 'S': "05", 'T': "15:04:05",
+	'x': "01/02/06", 'X': "15:04:05", 'y': "06", 'Y': "2006", 'z': "-0700", 'Z': "MST"}
+
+// dateField returns what's not in cDateFlagToGo.
+func dateField(t time.Time, flag byte) (string, bool) {
+	isoYear, isoWeek := t.ISOWeek()
+	switch flag {
+	case 'C':
+		return fmt.Sprintf("%02d", t.Year()/100), true
+	case 'g':
+		return fmt.Sprintf("%02d", isoYear%100), true
+	case 'G':
+		return strconv.Itoa(isoYear), true
+	case 'j':
+		return fmt.Sprintf("%03d", t.YearDay()), true
+	case 'n':
+		return "\n", true
+	case 's':
+		return strconv.FormatInt(t.Unix(), 10), true
+	case 't':
+		return "\t", true
+	case 'u':
+		return strconv.Itoa((int(t.Weekday())+6)%7 + 1), true
+	case 'U': // weeks start on sunday
+		return fmt.Sprintf("%02d", (t.YearDay()+6-int(t.Weekday()))/7), true
+	case 'V':
+		return fmt.Sprintf("%02d", isoWeek), true
+	case 'w':
+		return strconv.Itoa(int(t.Weekday())), true
+	case 'W': // weeks start on monday
+		return fmt.Sprintf("%02d", (t.YearDay()+6-(int(t.Weekday())+6)%7)/7), true
+	}
+	return "", false
+}
 
 func strftime(t time.Time, cfmt string) string {
 	sc := newFlagScanner('%', "", "", cfmt)
@@ -111,14 +144,11 @@ func strftime(t time.Time, cfmt string) string {
 			if sc.HasFlag {
 				if v, ok := cDateFlagToGo[c]; ok {
 					sc.AppendString(t.Format(v))
+				} else if v, ok := dateField(t, c); ok {
+					sc.AppendString(v)
 				} else {
-					switch c {
-					case 'w':
-						sc.AppendString(fmt.Sprint(int(t.Weekday())))
-					default:
-						sc.AppendChar('%')
-						sc.AppendChar(c)
-					}
+					sc.AppendChar('%')
+					sc.AppendChar(c)
 				}
 				sc.HasFlag = false
 			} else {
@@ -138,21 +168,6 @@ func isInteger(v LNumber) bool {
 
 func isArrayKey(v LNumber) bool {
 	return isInteger(v) && v < LNumber(int((^uint(0))>>1)) && v > LNumber(0) && v < LNumber(MaxArrayIndex)
-}
-
-func parseNumber(number string) (LNumber, error) {
-	var value LNumber
-	number = strings.Trim(number, " \t\n")
-	if v, err := strconv.ParseInt(number, 0, LNumberBit); err != nil {
-		if v2, err2 := strconv.ParseFloat(number, LNumberBit); err2 != nil {
-			return LNumber(0), err2
-		} else {
-			value = LNumber(v2)
-		}
-	} else {
-		value = LNumber(v)
-	}
-	return value, nil
 }
 
 func popenArgs(arg string) (string, []string) {

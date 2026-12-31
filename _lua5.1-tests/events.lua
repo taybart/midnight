@@ -298,7 +298,6 @@ print'+'
 local _g = _G
 setfenv(1, setmetatable({}, {__index=function (_,k) return _g[k] end}))
 
---[[
 -- testing proxies
 assert(getmetatable(newproxy()) == nil)
 assert(getmetatable(newproxy(false)) == nil)
@@ -325,7 +324,6 @@ rawset(a, "x", 1, 2, 3)
 assert(a.x == 1 and rawget(a, "x", 3) == 1)
 
 print '+'
---]]
 
 -- testing metatables for basic types
 mt = {}

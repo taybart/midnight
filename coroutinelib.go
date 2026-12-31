@@ -51,6 +51,16 @@ func coResume(L *LState) int {
 		L.Push(LString(msg))
 		return 2
 	}
+	if th.Parent != nil {
+		msg := "can not resume a normal thread"
+		if th.wrapped {
+			L.RaiseError("%s", msg)
+			return 0
+		}
+		L.Push(LFalse)
+		L.Push(LString(msg))
+		return 2
+	}
 	if th.Dead {
 		msg := "can not resume a dead thread"
 		if th.wrapped {
@@ -74,7 +84,7 @@ func coResume(L *LState) int {
 		th.Panic = panicWithoutTraceback
 	} else {
 		nargs := L.GetTop() - 1
-		L.XMoveTo(th, nargs)
+		th.resumeWith(func() { L.XMoveTo(th, nargs) })
 	}
 	top := L.GetTop()
 	threadRun(th)

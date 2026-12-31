@@ -90,8 +90,11 @@ func (p *midnightParser) variable(scope string) (string, *midnightDestructure) {
 
 /* Index chains {{{ */
 
-func (p *midnightParser) indexChain(base ast.Expr) *midnightChain {
+// indexChain parses what follows base, whose first token is start: calls, and
+// `.name`, `[key]`, and `:name()`.
+func (p *midnightParser) indexChain(base ast.Expr, start int) *midnightChain {
 	chain := &midnightChain{expr: base}
+	p.recordSpan(base, start)
 
 	for {
 		line := p.cur.Line
@@ -133,6 +136,7 @@ func (p *midnightParser) indexChain(base ast.Expr) *midnightChain {
 			return chain
 		}
 
+		p.recordSpan(chain.expr, start)
 		chain.chainLen++
 	}
 }
@@ -244,6 +248,7 @@ func (p *midnightParser) expressionList() []ast.Expr {
 }
 
 func (p *midnightParser) terminalExpression() ast.Expr {
+	start := p.index
 	line := p.cur.Line
 
 	switch p.cur.Type {
@@ -252,7 +257,7 @@ func (p *midnightParser) terminalExpression() ast.Expr {
 	case midnightNumber:
 		return midnightLine(&ast.NumberExpr{Value: p.consume()}, line)
 	case midnightSingleQuote, midnightDoubleQuote, midnightBlockString:
-		return p.indexChain(p.stringExpr()).expr
+		return p.indexChain(p.stringExpr(), start).expr
 	case midnightMarkup:
 		if p.cur.Value == "<" {
 			return p.markupElement()
@@ -299,10 +304,10 @@ func (p *midnightParser) terminalExpression() ast.Expr {
 	case p.is("{"):
 		return p.tableConstructor()
 	case p.is("("):
-		return p.indexChain(p.parenthesizedExpression()).expr
+		return p.indexChain(p.parenthesizedExpression(), start).expr
 	}
 
-	return p.indexChain(p.nameExpr(line)).expr
+	return p.indexChain(p.nameExpr(line), start).expr
 }
 
 func (p *midnightParser) parenthesizedExpression() ast.Expr {

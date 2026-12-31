@@ -114,7 +114,7 @@ func osDate(L *LState) int {
 			isUTC = true
 		}
 		if L.GetTop() >= 2 {
-			t = time.Unix(L.CheckInt64(2), 0)
+			t = time.Unix(L.OptInt64(2, t.Unix()), 0)
 		}
 		if isUTC {
 			t = t.UTC()
@@ -128,9 +128,8 @@ func osDate(L *LState) int {
 			ret.RawSetString("min", LNumber(t.Minute()))
 			ret.RawSetString("sec", LNumber(t.Second()))
 			ret.RawSetString("wday", LNumber(t.Weekday()+1))
-			// TODO yday & dst
-			ret.RawSetString("yday", LNumber(0))
-			ret.RawSetString("isdst", LFalse)
+			ret.RawSetString("yday", LNumber(t.YearDay()))
+			ret.RawSetString("isdst", LBool(t.IsDST()))
 			L.Push(ret)
 			return 1
 		}
@@ -158,7 +157,8 @@ func osRemove(L *LState) int {
 	if err != nil {
 		L.Push(LNil)
 		L.Push(LString(err.Error()))
-		return 2
+		L.Push(errorNumber(err))
+		return 3
 	} else {
 		L.Push(LTrue)
 		return 1
@@ -177,7 +177,8 @@ func osRename(L *LState) int {
 	if err != nil {
 		L.Push(LNil)
 		L.Push(LString(err.Error()))
-		return 2
+		L.Push(errorNumber(err))
+		return 3
 	} else {
 		L.Push(LTrue)
 		return 1
@@ -185,8 +186,13 @@ func osRename(L *LState) int {
 }
 
 func osSetLocale(L *LState) int {
-	// setlocale is not supported
-	L.Push(LFalse)
+	// there's only the C locale
+	switch L.OptString(1, "C") {
+	case "", "C", "POSIX":
+		L.Push(LString("C"))
+	default:
+		L.Push(LNil)
+	}
 	return 1
 }
 
@@ -213,6 +219,11 @@ func osTime(L *LState) int {
 			tbl, ok := lv.(*LTable)
 			if !ok {
 				L.TypeError(1, LTTable)
+			}
+			for _, key := range []string{"day", "month", "year"} {
+				if !LVCanConvToString(tbl.RawGetString(key)) {
+					L.RaiseError("field '%s' missing in date table", key)
+				}
 			}
 			sec := getIntField(L, tbl, "sec", 0)
 			min := getIntField(L, tbl, "min", 0)

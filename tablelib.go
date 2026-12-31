@@ -12,12 +12,14 @@ func OpenTable(L *LState) int {
 }
 
 var tableFuncs = map[string]LGFunction{
-	"getn":   tableGetN,
-	"concat": tableConcat,
-	"insert": tableInsert,
-	"maxn":   tableMaxN,
-	"remove": tableRemove,
-	"sort":   tableSort,
+	"foreach":  tableForeach,
+	"foreachi": tableForeachI,
+	"getn":     tableGetN,
+	"concat":   tableConcat,
+	"insert":   tableInsert,
+	"maxn":     tableMaxN,
+	"remove":   tableRemove,
+	"sort":     tableSort,
 	// midnight: read-only tables (see midnight_readonly.go)
 	"freeze":   tableFreeze,
 	"isfrozen": tableIsFrozen,
@@ -42,12 +44,22 @@ func tableGetN(L *LState) int {
 }
 
 func tableMaxN(L *LState) int {
-	L.pushNumber(LNumber(L.CheckTable(1).MaxN()))
+	tbl := L.CheckTable(1)
+	n := LNumber(tbl.MaxN())
+	for k := range tbl.dict { // (not only the integers)
+		if k, ok := k.(LNumber); ok && k > n && tbl.RawGet(k) != LNil {
+			n = k
+		}
+	}
+	L.pushNumber(n)
 	return 1
 }
 
 func tableRemove(L *LState) int {
 	tbl := L.CheckTable(1)
+	if tbl.Len() == 0 { // (nothing, not even nil)
+		return 0
+	}
 	if L.GetTop() == 1 {
 		L.Push(tbl.Remove(-1))
 	} else {
@@ -101,8 +113,8 @@ func tableConcat(L *LState) int {
 func tableInsert(L *LState) int {
 	tbl := L.CheckTable(1)
 	nargs := L.GetTop()
-	if nargs == 1 {
-		L.RaiseError("wrong number of arguments")
+	if nargs != 2 && nargs != 3 {
+		L.RaiseError("wrong number of arguments to 'insert'")
 	}
 
 	if L.GetTop() == 2 {
@@ -114,3 +126,45 @@ func tableInsert(L *LState) int {
 }
 
 //
+
+// midnight: foreach and foreachi are deprecated in Lua 5.1, but it has them.
+
+func tableForeach(L *LState) int {
+	tbl := L.CheckTable(1)
+	fn := L.CheckFunction(2)
+	for k, v := tbl.Next(LNil); k != LNil; k, v = tbl.Next(k) {
+		if callForeach(L, fn, k, v) {
+			return 1
+		}
+	}
+	return 0
+}
+
+func tableForeachI(L *LState) int {
+	tbl := L.CheckTable(1)
+	fn := L.CheckFunction(2)
+	n := tbl.Len()
+	if v, ok := tbl.RawGetString("n").(LNumber); ok { // as table.getn has it
+		n = numberInt(v)
+	}
+	for i := 1; i <= n; i++ {
+		if callForeach(L, fn, LNumber(i), tbl.RawGetInt(i)) {
+			return 1
+		}
+	}
+	return 0
+}
+
+// callForeach returns whether the function returned something, which stops the loop
+// and is left on the stack.
+func callForeach(L *LState, fn *LFunction, k, v LValue) bool {
+	L.Push(fn)
+	L.Push(k)
+	L.Push(v)
+	L.Call(2, 1)
+	if L.Get(-1) != LNil {
+		return true
+	}
+	L.Pop(1)
+	return false
+}

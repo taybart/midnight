@@ -47,8 +47,6 @@ const (
 	rpcPath = "/__midnight_rpc__"
 	// what a run can print, so a runaway loop can't flood the page
 	maxOutput = 1 << 20
-	// a line w/ this isn't linted (as cmd/midnight)
-	lintIgnoreComment = lint.IgnoreComment
 )
 
 // page is the state of the last run, while its page is interactive.
@@ -150,7 +148,6 @@ func safely(fn func() any) (res any) {
 
 // lintSource returns src's problems: [line, message, rule], by line.
 func lintSource(src string) []any {
-	lines := strings.Split(src, "\n")
 	chunk, err := parse.ParseMidnight(strings.NewReader(src), chunkName)
 	if err != nil {
 		line, msg := 0, err.Error()
@@ -163,9 +160,10 @@ func lintSource(src string) []any {
 		}
 		return []any{[]any{line, msg, "syntax"}}
 	}
+	ignored := lint.Ignores(src)
 	problems := []any{}
 	for _, d := range lint.Check(chunk, lint.Options{}) {
-		if d.Line >= 1 && d.Line <= len(lines) && strings.Contains(lines[d.Line-1], lintIgnoreComment) {
+		if ignored.Has(d.Line, d.Rule) {
 			continue
 		}
 		problems = append(problems, []any{d.Line, d.Message, d.Rule})

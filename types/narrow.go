@@ -166,15 +166,62 @@ func (c *checker) nilUse(u use) {
 	if !c.canBeNil(u.object) {
 		return
 	}
-	name := dottedName(u.object)
-	if call, ok := u.object.(*ast.FuncCallExpr); ok {
+	c.atNil(u.object, func() { c.nilObject(u.object) }, true)
+}
+
+func (c *checker) nilObject(e ast.Expr) {
+	name := dottedName(e)
+	if call, ok := e.(*ast.FuncCallExpr); ok {
 		c.atCall(call, RuleNil, "%s can return nil here", c.callName(call))
-	} else if at := c.fieldOf(u.object); at != nil {
+	} else if at := c.fieldOf(e); at != nil {
 		c.report(at.Start, at.End, RuleNil, "%s can be nil", name)
-	} else if ref, ok := c.info.Refs[u.object]; ok {
+	} else if ref, ok := c.info.Refs[e]; ok {
 		r := c.Symbols.Refs[ref]
 		c.report(r.Start, r.End, RuleNil, "%s can be nil", name)
 	}
+}
+
+// atNil reports a problem with e, which can be nil, and how to say that it isn't.
+// (isObject is for `e.x`, where it goes in parentheses.)
+func (c *checker) atNil(e ast.Expr, report func(), isObject bool) {
+	n := len(c.problems)
+	report()
+	span, ok := c.info.Spans[e]
+	if len(c.problems) == n || !ok {
+		return
+	}
+	cast := &Cast{Start: span[0], End: span[1], Type: withoutNil(c.expr(e)).String()}
+	cast.After = " as " + cast.Type
+	if isObject { // (its span has any parentheses that it needs)
+		cast.Before, cast.After = "(", cast.After+")"
+	} else if !c.isChain(e) {
+		cast.Before, cast.After = "(", ")"+cast.After
+	}
+	c.problems[n].Cast = cast
+}
+
+// isChain checks for a name, with any fields and calls after it.
+func (c *checker) isChain(e ast.Expr) bool {
+	if _, ok := c.info.Choices[e]; ok {
+		return false
+	}
+	switch e := e.(type) {
+	case *ast.IdentExpr, *ast.AttrGetExpr:
+		return true
+	case *ast.FuncCallExpr:
+		return slices.Contains(c.info.Calls, e)
+	}
+	return false
+}
+
+// HasTypes reports whether the names used as types in Text[start:end] are types.
+func (f *File) HasTypes(start, end int) bool {
+	for _, ref := range f.info.TypeNames {
+		if start <= ref.Start && ref.End <= end && f.typeNamed(ref.Name, nil) == nil && basics[ref.Name] == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // canBeNil reports whether e can be nil because something says so: a type, or a

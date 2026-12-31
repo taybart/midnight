@@ -132,6 +132,7 @@ func (s *Server) handle(msg *message) {
 				"referencesProvider":         true,
 				"documentHighlightProvider":  true,
 				"hoverProvider":              true,
+				"codeActionProvider":         map[string]any{"codeActionKinds": []string{"quickfix"}},
 				"completionProvider":         map[string]any{"triggerCharacters": []string{".", ":", "'", "\""}, "resolveProvider": true},
 			},
 			"serverInfo": map[string]any{"name": "midnight"},
@@ -193,6 +194,12 @@ func (s *Server) handle(msg *message) {
 		}
 		if s.params(msg, &p) {
 			s.reply(msg.ID, s.formatting(uriToPath(p.TextDocument.URI)))
+		}
+
+	case "textDocument/codeAction":
+		var p codeActionParams
+		if s.params(msg, &p) {
+			s.reply(msg.ID, s.codeActions(p))
 		}
 
 	case "textDocument/definition":

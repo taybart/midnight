@@ -175,7 +175,6 @@ func (c luarcCache) options(dir string, opts lint.Options) (lint.Options, error)
 
 // lintSource prints the problems in a file, returning how many there were.
 func lintSource(source []byte, path string, isMidnight bool, midnightOpts parse.MidnightOptions, lintOpts lint.Options) int {
-	lines := strings.Split(string(source), "\n")
 
 	chunk, err := parseSource(source, path, isMidnight, midnightOpts)
 	if err != nil {
@@ -192,9 +191,10 @@ func lintSource(source []byte, path string, isMidnight bool, midnightOpts parse.
 		return 1
 	}
 
+	ignored := lint.Ignores(string(source))
 	problems := 0
 	for _, d := range lint.Check(chunk, lintOpts) {
-		if d.Line >= 1 && d.Line <= len(lines) && strings.Contains(lines[d.Line-1], lintIgnoreComment) {
+		if ignored.Has(d.Line, d.Rule) {
 			continue
 		}
 		fmt.Printf("%s:%d: %s (%s)\n", path, d.Line, d.Message, d.Rule)

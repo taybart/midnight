@@ -776,16 +776,15 @@ func main() {
 ### Unsupported functions
 
 - `string.dump`
-- `os.setlocale`
+- `os.setlocale` (there is only the C locale)
 - `lua_Debug.namewhat`
 - `package.loadlib`
 - debug hooks
 
 ### Miscellaneous notes
 
-- `collectgarbage` does not take any arguments and runs the garbage collector for the entire Go program.
-- `file:setvbuf` does not support a line buffering.
-- Daylight saving time is not supported.
+- `collectgarbage` is about the entire Go program: `"count"` returns its memory, `"collect"` and `"step"` run a full collection, and the other options do nothing.
+- `os.time` ignores `isdst`, and uses daylight saving time when the date has it.
 - GopherLua has a function to set an environment variable : `os.setenv(name, value)`
 - GopherLua support `goto` and `::label::` statement in Lua5.2.
     - `goto` is a keyword and not a valid variable name.

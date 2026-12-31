@@ -58,8 +58,8 @@ table.sort(a)
 check(a)
 
 table.sort(a, function (x, y)
-          -- loadstring(string.format("a[%q] = ''", x))()
-          -- collectgarbage()
+          loadstring(string.format("a[%q] = ''", x))()
+          collectgarbage()
           return x<y
         end)
 

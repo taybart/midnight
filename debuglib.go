@@ -62,6 +62,11 @@ func debugGetInfo(L *LState) int {
 	}
 	tbl.RawSetString("what", LString(dbg.What))
 	tbl.RawSetString("source", LString(dbg.Source))
+	src := chunkName(dbg.Source)
+	if src == "" { // a Go function
+		src = "[" + dbg.What + "]"
+	}
+	tbl.RawSetString("short_src", LString(src))
 	tbl.RawSetString("currentline", LNumber(dbg.CurrentLine))
 	tbl.RawSetString("nups", LNumber(dbg.NUpvalues))
 	tbl.RawSetString("linedefined", LNumber(dbg.LineDefined))

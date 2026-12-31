@@ -399,7 +399,11 @@ assignments, returns, `require`, and the standard library).
 many or too few arguments, values of the wrong type, and fields that don't exist
 or are missing. They're never errors when the code runs. A value that isn't known
 is `any`, which is always fine, and so is one that could be right.
-`midnight-lint: ignore` in a comment ignores a line.
+
+To ignore a line, put `midnight-lint: ignore` in a comment, or
+`---@diagnostic disable-line: nil` for only some rules (also `disable-next-line`, and
+`disable` for the whole file). The language server has code actions that add
+that, or `as T` for a value that you know isn't nil.
 
 A value that can be nil (`T?`) has to be checked before it's used, in any of the usual
 ways: `if x`, `if !x { return }`, `x && x.y`, `x || default`, `assert(x)`,

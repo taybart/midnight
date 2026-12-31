@@ -309,6 +309,20 @@ func (tb *LTable) keyIndex(key LValue) int {
 	return tb.k2i[key]
 }
 
+// hasKey returns whether Next can continue from key: it's in the table, or was
+// until it was set to nil.
+func (tb *LTable) hasKey(key LValue) bool {
+	if n, ok := key.(LNumber); ok && isArrayKey(n) && int(n) <= len(tb.array) {
+		return true
+	}
+	if tb.RawGet(key) != LNil {
+		return true
+	}
+	tb.orderKeys()
+	i := tb.keyIndex(key)
+	return i < len(tb.keys) && tb.keys[i] == key
+}
+
 // indexKeys builds k2i, the index of each key in keys. It's only needed with
 // keys that aren't strings, once Next needs it or one is deleted: until then
 // every key in keys is in the table, so a key is new if the table doesn't have it.
