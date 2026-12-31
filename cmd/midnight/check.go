@@ -22,6 +22,7 @@ a type ('any'), or one that comes from somewhere without them.
 Rules:
   arguments      too many or too few in a call, or '.' and ':' mixed up
   type           a value of the wrong type
+  nil            using a value that can be nil without checking it
   unknown-field  a field that doesn't exist
   missing-field  a table without a field that its type needs
   (and the ones in 'midnight lint -h')

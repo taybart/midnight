@@ -211,6 +211,9 @@ func (f *File) callReturns(call *ast.FuncCallExpr) returns {
 		return returns{rest: Any}
 	}
 	r := fn.returns()
+	if len(r.list) > 0 && f.alwaysReturns(call) {
+		r.list = append([]Type{withoutNil(r.list[0])}, r.list[1:]...)
+	}
 	if len(fn.TypeParams) == 0 {
 		return r
 	}

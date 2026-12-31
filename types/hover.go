@@ -27,7 +27,7 @@ func (f *File) Hover(offset int) *Hover {
 		name := ref.Name
 		h := &Hover{Start: ref.Start, End: ref.End}
 		m := f.fieldMember(ref)
-		t := f.field(f.expr(ref.Object), name)
+		t := f.narrowed(ref.Expr, f.field(f.expr(ref.Object), name))
 		if m != nil {
 			h.Doc = m.File.doc(m.Start)
 			if _, isKey := ref.Object.(*ast.TableExpr); isKey {
@@ -46,10 +46,17 @@ func (f *File) Hover(offset int) *Hover {
 	}
 	if i := f.declAt(offset); i >= 0 {
 		d := f.Symbols.Decls[i]
-		h := &Hover{Code: describeName(d.Scope, d.Name, f.Decl(i)), Doc: f.doc(d.Start), Start: d.Start, End: d.End}
+		t := f.Decl(i)
+		h := &Hover{Doc: f.doc(d.Start), Start: d.Start, End: d.End}
 		if r := f.Symbols.RefAt(offset); r != nil {
 			h.Start, h.End = r.Start, r.End
+			for e, i := range f.info.Refs {
+				if r == &f.Symbols.Refs[i] {
+					t = f.narrowed(e, t)
+				}
+			}
 		}
+		h.Code = describeName(d.Scope, d.Name, t)
 		return h
 	}
 	if r := f.Symbols.RefAt(offset); r != nil {

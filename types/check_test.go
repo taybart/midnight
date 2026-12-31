@@ -50,7 +50,7 @@ func TestProblems(t *testing.T) {
 		{"nil", "show(nil)", "type nil"},
 		{"one of the strings", "show(todo, 'drak')", "type 'drak'"},
 		{"a string that could be one", "local s = tostring(1)\nshow(todo, s)", ""},
-		{"could be nil", "local s = tostring(1) as string?\npet:eat(s)", ""},
+		{"could be nil", "local s = tostring(1) as string?\npet:eat(s)", "nil s"},
 		{"could be right", "local x = 1\nif todo { x = 'a' }\npet:eat(x)", ""},
 		{"a default isn't a type", "local f = (x = 1) -> pet:eat(x)", ""},
 		{"table for a string", "pet:eat({})", "type {}"},

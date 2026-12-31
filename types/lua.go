@@ -21,7 +21,7 @@ func ParseLua(path, text string) (*Source, error) {
 		w.block(chunk)
 	}
 	annotate(src)
-	src.IsBroken = err != nil
+	src.chunk, src.IsBroken = chunk, err != nil
 	return src, err
 }
 

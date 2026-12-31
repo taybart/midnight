@@ -43,6 +43,10 @@ type Source struct {
 	CommentTypes []string
 	// It has a syntax error, so what's after it is missing.
 	IsBroken bool
+
+	chunk    []ast.Stmt
+	flow     *flow
+	flowOnce sync.Once
 }
 
 // Parse parses a file as far as it can: Source has what's before the first
@@ -55,7 +59,7 @@ func Parse(path, text string, opts parse.MidnightOptions) (*Source, []ast.Stmt, 
 		src.Types.Info = parse.NewInfo()
 	}
 	annotate(src)
-	src.IsBroken = err != nil
+	src.chunk, src.IsBroken = chunk, err != nil
 	return src, chunk, err
 }
 

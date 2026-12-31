@@ -190,7 +190,7 @@ hidden = 2
 		t.Errorf("definition of a global: got %+v", loc)
 	}
 
-	checked := file("app.users.find('a')\napp.users.extra = 1\nprint(app.users.get('a').nme)")
+	checked := file("app.users.find('a')\napp.users.extra = 1\nlocal u = app.users.get('a')\nif u { print(u.nme) }")
 	checked = (&World{Library: lib, Check: true}).File(checked.Source)
 	if got := checked.Problems(); len(got) != 2 || got[0].Message != "no field 'find' in 'app.users'" || got[1].Rule != RuleField {
 		t.Errorf("problems: got %+v", got)

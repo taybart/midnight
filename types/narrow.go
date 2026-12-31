@@ -1,0 +1,244 @@
+package types
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/taybart/midnight/ast"
+	"github.com/taybart/midnight/parse"
+)
+
+// What the facts from flow.go make of a type, and whether a value can be nil.
+
+// narrowed returns t, the type of e, with what's known where e is.
+func (f *File) narrowed(e ast.Expr, t Type) Type {
+	return f.withFact(f.flowOf().facts[e], t, map[*fact]Type{})
+}
+
+func (f *File) withFact(known *fact, t Type, done map[*fact]Type) Type {
+	if known == nil || t == Type(pending) {
+		return t
+	}
+	if t, ok := done[known]; ok {
+		return t
+	}
+	done[known] = t
+	out := t
+	switch known.kind {
+	case factQuiet:
+		out = withoutNil(t)
+	case factAssigned:
+		if hasNil(t) && !hasNil(f.valueAt(known.values, known.index)) {
+			out = withoutNil(t)
+		}
+	case factEither:
+		out = union(f.withFact(known.prev, t, done), f.withFact(known.other, t, done))
+	default:
+		out = f.withFact(known.prev, t, done)
+		switch known.kind {
+		case factTruthy:
+			out = truthy(out)
+		case factFalsy:
+			out = filter(out, func(t Type) Type {
+				if isAny(t) {
+					return t
+				} else if t = falsy(t); t == Type(Never) {
+					return nil
+				}
+				return t
+			})
+		case factNotNil:
+			out = withoutNil(out)
+		case factNil:
+			if hasNil(out) {
+				out = Nil
+			}
+		case factType:
+			out = ofLuaType(out, known.name)
+		case factNotType:
+			out = filter(out, func(t Type) Type {
+				if luaType(t) == known.name {
+					return nil
+				}
+				return t
+			})
+		}
+	}
+	done[known] = out
+	return out
+}
+
+func hasNil(t Type) bool { return slices.Contains(partsOf(t), Type(Nil)) }
+
+// ofLuaType returns the parts of t that `type(x) == name` is true for.
+func ofLuaType(t Type, name string) Type {
+	return filter(t, func(t Type) Type {
+		if isAny(t) {
+			for _, basic := range []*Basic{Nil, Number, String, Boolean} {
+				if basic.Name == name {
+					return basic
+				}
+			}
+			return t
+		}
+		if is := luaType(t); is != "" && is != name {
+			return nil
+		}
+		return t
+	})
+}
+
+// luaType returns what `type(x)` is for a t, or "" when it could be a few.
+func luaType(t Type) string {
+	switch t := expand(t).(type) {
+	case *Basic:
+		if t == Nil || t == Number || t == String || t == Boolean {
+			return t.Name
+		}
+	case *Literal:
+		return luaType(t.base())
+	case *Func:
+		return "function"
+	case *Table:
+		if !t.isClass { // (one can be userdata)
+			return "table"
+		}
+	case *Instance, *ClassTable:
+		return "table"
+	}
+	return ""
+}
+
+// alwaysReturns checks for calls that only return nil for other arguments:
+// `s:match('^%s*(.-)%s*$')`, and `file:read('*a')`.
+func (f *File) alwaysReturns(call *ast.FuncCallExpr) bool {
+	args, name := call.Args, call.Method
+	if call.Receiver == nil && isLibCall(call, "string", "match") && len(args) > 0 {
+		args, name = args[1:], "match"
+	}
+	if len(args) != 1 {
+		return false
+	}
+	arg, ok := args[0].(*ast.StringExpr)
+	switch {
+	case !ok:
+		return false
+	case name == "match":
+		return matchesAll(arg.Value) && (call.Receiver == nil || luaType(withoutNil(f.expr(call.Receiver))) == "string")
+	case name == "read":
+		return arg.Value == "*a" || arg.Value == "a"
+	}
+	return false
+}
+
+// matchesAll reports whether a Lua pattern matches every string: everything in
+// it is optional, and it can reach the end if it has to.
+func matchesAll(pattern string) bool {
+	pattern = strings.TrimPrefix(pattern, "^")
+	reachesEnd := false
+	for i := 0; i < len(pattern); {
+		switch c := pattern[i]; {
+		case c == '(' || c == ')':
+			i++
+			continue
+		case c == '$' && i == len(pattern)-1:
+			return reachesEnd
+		case c == '[' || c == '%' && i+1 < len(pattern) && strings.IndexByte("bf0123456789", pattern[i+1]) >= 0:
+			return false // (not worth reading)
+		case c == '%':
+			i++
+		}
+		isAny := pattern[min(i, len(pattern)-1)] == '.' && (i == 0 || pattern[i-1] != '%')
+		i++
+		if i >= len(pattern) || strings.IndexByte("*-?", pattern[i]) < 0 {
+			return false
+		}
+		reachesEnd = reachesEnd || isAny && pattern[i] != '?'
+		i++
+	}
+	return true
+}
+
+/* Checking {{{ */
+
+// nilUse checks that what's used is there.
+func (c *checker) nilUse(u use) {
+	if !c.canBeNil(u.object) {
+		return
+	}
+	name := dottedName(u.object)
+	if call, ok := u.object.(*ast.FuncCallExpr); ok {
+		c.atCall(call, RuleNil, "%s can return nil here", c.callName(call))
+	} else if at := c.fieldOf(u.object); at != nil {
+		c.report(at.Start, at.End, RuleNil, "%s can be nil", name)
+	} else if ref, ok := c.info.Refs[u.object]; ok {
+		r := c.Symbols.Refs[ref]
+		c.report(r.Start, r.End, RuleNil, "%s can be nil", name)
+	}
+}
+
+// canBeNil reports whether e can be nil because something says so: a type, or a
+// function that returns it. A variable that's only declared before it gets its
+// value isn't.
+func (c *checker) canBeNil(e ast.Expr) bool {
+	t := c.expr(e)
+	return hasNil(t) && t != Type(Nil) && !slices.ContainsFunc(partsOf(t), isAny) && c.saysNil(e, 0)
+}
+
+func (c *checker) saysNil(e ast.Expr, depth int) bool {
+	if depth > 8 || !hasNil(c.expr(e)) {
+		return false
+	}
+	if c.info.Casts[e] != nil {
+		return true
+	}
+	if values, ok := c.info.Choices[e]; ok {
+		return slices.ContainsFunc(values, func(e ast.Expr) bool { return c.saysNil(e, depth+1) })
+	}
+	if ref, ok := c.info.Refs[e]; ok {
+		if _, isReached := c.flowOf().facts[e]; !isReached {
+			return false
+		}
+		i := c.Symbols.Refs[ref].Decl
+		return i >= 0 && c.declSaysNil(i, depth)
+	}
+	switch e := e.(type) {
+	case *ast.LogicalOpExpr:
+		return c.saysNil(e.Rhs, depth+1) || e.Operator == "and" && c.saysNil(e.Lhs, depth+1)
+	case *ast.FuncCallExpr:
+		return !e.Element
+	case *ast.AttrGetExpr:
+		if _, isReached := c.flowOf().facts[e]; !isReached && c.fieldOf(e) == nil {
+			return false
+		}
+		key, ok := e.Key.(*ast.StringExpr)
+		if !ok {
+			return false
+		}
+		return slices.ContainsFunc(partsOf(withoutNil(c.expr(e.Object))), func(t Type) bool {
+			m := Find(t, key.Value)
+			return m != nil && m.value.isDeclared && hasNil(m.Type())
+		})
+	}
+	return false
+}
+
+func (c *checker) declSaysNil(i, depth int) bool {
+	d := &c.info.Decls[i]
+	switch {
+	case d.Type != nil:
+		return d.Key == "" && d.Item == 0
+	case d.Kind == parse.DeclParam:
+		return d.Index >= 0 && d.Key == "" && d.Item == 0
+	case d.Kind != parse.DeclValue || d.Key != "" || d.Item != 0 || len(d.Values) == 0:
+		return false
+	}
+	last := len(d.Values) - 1
+	if d.Index <= last {
+		return c.saysNil(d.Values[d.Index], depth+1)
+	}
+	_, isMultiple := c.multiple(d.Values[last])
+	return isMultiple
+}
+
+/* }}} */

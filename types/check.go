@@ -27,6 +27,7 @@ const (
 	RuleType      = "type"          // a value of the wrong type
 	RuleField     = "unknown-field" // a field that doesn't exist
 	RuleMissing   = "missing-field"
+	RuleNil       = "nil" // a value that can be nil, where it has to be there
 )
 
 type checker struct {
@@ -34,6 +35,8 @@ type checker struct {
 	problems []Problem
 	// Assigned to, instead of read.
 	targets map[ast.Expr]bool
+	// The value being checked is for a parameter with a default.
+	nilIsFine bool
 }
 
 // Problems checks a file. Its World has to have Check set.
@@ -44,6 +47,9 @@ func (f *File) Problems() []Problem {
 	}
 	for _, call := range f.info.Calls {
 		c.call(call)
+	}
+	for _, u := range f.flowOf().uses {
+		c.nilUse(u)
 	}
 	for i := range f.info.Fields {
 		c.fieldUse(&f.info.Fields[i])
@@ -206,7 +212,9 @@ func (c *checker) call(call *ast.FuncCallExpr) {
 		if vars != nil {
 			t = bind(t, vars)
 		}
+		c.nilIsFine = at < len(fn.Params) && fn.Params[at].HasDefault
 		c.value(arg, t, what)
+		c.nilIsFine = false
 	}
 }
 
@@ -260,17 +268,21 @@ func (c *checker) callName(call *ast.FuncCallExpr) string {
 
 // callProblem reports a problem at the name of what's called.
 func (c *checker) callProblem(call *ast.FuncCallExpr, format string, args ...any) {
+	c.atCall(call, RuleArguments, format, args...)
+}
+
+func (c *checker) atCall(call *ast.FuncCallExpr, rule, format string, args ...any) {
 	e := call.Func
 	if call.Receiver != nil {
 		e = call
 	}
 	if at := c.fieldOf(e); at != nil {
-		c.report(at.Start, at.End, RuleArguments, format, args...)
+		c.report(at.Start, at.End, rule, format, args...)
 	} else if ref, ok := c.info.Refs[e]; ok {
 		r := c.Symbols.Refs[ref]
-		c.report(r.Start, r.End, RuleArguments, format, args...)
+		c.report(r.Start, r.End, rule, format, args...)
 	} else {
-		c.at(call, RuleArguments, format, args...)
+		c.at(call, rule, format, args...)
 	}
 }
 

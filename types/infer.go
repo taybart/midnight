@@ -36,7 +36,7 @@ func (f *File) declType(i int) Type {
 // declValue returns the type of a declaration's value (for a destructure, all
 // of it).
 func (f *File) declValue(d *parse.DeclInfo) Type {
-	if d.Type != nil {
+	if d.Type != nil && d.Kind != parse.DeclParam {
 		return f.convert(d.Type)
 	}
 	switch d.Kind {
@@ -48,7 +48,11 @@ func (f *File) declValue(d *parse.DeclInfo) Type {
 		return f.loopValue(d.Values, d.Index)
 	case parse.DeclParam:
 		if d.Index >= 0 {
-			return f.param(d.Func, d.Index)
+			t := f.param(d.Func, d.Index)
+			if d.Index < len(d.Func.Params) && d.Func.Params[d.Index].Default != nil {
+				return withoutNil(t)
+			}
+			return t
 		}
 		if d.Func.VarargType != nil {
 			return &Table{Key: Number, Value: f.convert(d.Func.VarargType)}
@@ -155,9 +159,9 @@ func (f *File) infer(e ast.Expr) Type {
 	}
 	if ref, ok := f.info.Refs[e]; ok {
 		if r := f.Symbols.Refs[ref]; r.Decl >= 0 {
-			return f.Decl(r.Decl)
+			return f.narrowed(e, f.Decl(r.Decl))
 		} else if m := f.global(r.Name); m != nil {
-			return m.Type()
+			return f.narrowed(e, m.Type())
 		}
 		return Any
 	}
@@ -191,7 +195,7 @@ func (f *File) infer(e ast.Expr) Type {
 			return m.Type()
 		}
 	case *ast.AttrGetExpr:
-		return f.attr(e)
+		return f.narrowed(e, f.attr(e))
 	case *ast.TableExpr:
 		return f.table(e)
 	case *ast.FunctionExpr:

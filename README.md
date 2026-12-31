@@ -398,13 +398,17 @@ assignments, returns, `require`, and the standard library).
 `midnight check` and the language server warn about what's certainly wrong: too
 many or too few arguments, values of the wrong type, and fields that don't exist
 or are missing. They're never errors when the code runs. A value that isn't known
-is `any`, which is always fine, and so is one that could be right (`string?` for a
-`string`: nil isn't checked yet). `midnight-lint: ignore` in a comment ignores a
-line.
+is `any`, which is always fine, and so is one that could be right.
+`midnight-lint: ignore` in a comment ignores a line.
+
+A value that can be nil (`T?`) has to be checked before it's used, in any of the usual
+ways: `if x`, `if !x { return }`, `x && x.y`, `x || default`, `assert(x)`,
+`x != nil`, `type(x) == 'table'`, a `match`, or the error in `local x, err = f()`.
 
 ```midnight
 local class Animal { speak(): string { ... } }
 Animal.new():speak('hi')   -- 'speak' takes no arguments, but got 1
+find(1).title              -- 'find' can return nil here
 print(todo.titel)          -- no field 'titel' in Todo (did you mean 'title'?)
 ```
 

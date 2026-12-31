@@ -64,7 +64,7 @@ t.a = 'b'
 local x = t.a`, "string"},
 		{"field that starts as nil", `local t = { a = nil }
 t.a = 1
-local x = t.a`, "number?"},
+local x = t.a`, "number"},
 		{"variable that starts as nil", `local x
 x = 'a'`, "string?"},
 		{"added items", `local x = {}
