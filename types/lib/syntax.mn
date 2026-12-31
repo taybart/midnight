@@ -1,0 +1,6 @@
+-- The types of `require('midnight.syntax')`.
+
+--- Splits source into spans to color. `lang` is 'midnight' (the default) or 'lua'.
+module function highlight(src: string, lang: string?): { class: string, text: string }[]? {}
+--- Splits Midnight source into tokens. Also returns the error, if it doesn't parse.
+module function tokens(src: string): ({ kind: string, text: string }[], string?) {}

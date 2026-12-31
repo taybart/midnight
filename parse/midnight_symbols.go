@@ -123,6 +123,9 @@ func (p *midnightParser) declareAt(name, scope string, index int) {
 		Name: name, Scope: scope, Line: p.tokens[index].Line, Start: start, End: end,
 	})
 	p.declIDs[len(p.declIDs)-1][name] = len(p.syms.Decls) - 1
+	if p.info != nil {
+		p.info.Decls = append(p.info.Decls, DeclInfo{})
+	}
 }
 
 // ref records a use of name, at the token at index. Only the first n bytes of

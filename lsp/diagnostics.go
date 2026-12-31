@@ -23,7 +23,8 @@ import (
 // globals (rest's, `vim` in neovim code, vim.b.midnight_globals). When the
 // client supports workspace/configuration, a document's diagnostics wait for
 // its answer, so they don't flash undefined globals first. Plus the globals in
-// the nearest .luarc.json, like the CLI.
+// the nearest .luarc.json, like the CLI, and in the definition files (`library`,
+// see library.go).
 
 type diagnostic struct {
 	Range    lspRange `json:"range"`
@@ -36,6 +37,7 @@ type diagnostic struct {
 // docSettings is a document's `midnight` configuration section.
 type docSettings struct {
 	Globals []string `json:"globals"`
+	Library []string `json:"library"`
 }
 
 type luarcGlobals struct {
@@ -126,12 +128,7 @@ func (s *Server) diagnostics(f *file) []diagnostic {
 		})
 	}
 
-	globals := append([]string{}, s.globals...)
-	if settings := s.settings[f.path]; settings != nil {
-		globals = append(globals, settings.Globals...)
-	}
-	globals = append(globals, s.luarcGlobals(filepath.Dir(f.path))...)
-
+	globals := s.hostGlobals(f.path)
 	lines := strings.Split(f.text, "\n")
 	for _, d := range lint.Check(f.chunk, lint.Options{Globals: globals}) {
 		if d.Line >= 1 && d.Line <= len(lines) && strings.Contains(lines[d.Line-1], lint.IgnoreComment) {
@@ -142,6 +139,20 @@ func (s *Server) diagnostics(f *file) []diagnostic {
 		})
 	}
 	return diags
+}
+
+// hostGlobals returns the globals the code in path gets from what runs it (ex.
+// `vim`).
+func (s *Server) hostGlobals(path string) []string {
+	globals := append([]string{}, s.globals...)
+	if settings := s.settings[path]; settings != nil {
+		globals = append(globals, settings.Globals...)
+	}
+	globals = append(globals, s.luarcGlobals(filepath.Dir(path))...)
+	if lib := s.library(path); lib != nil {
+		globals = append(globals, lib.Globals()...)
+	}
+	return globals
 }
 
 // lineRange is the (1-based) line's text, w/o its indentation.

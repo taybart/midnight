@@ -104,6 +104,7 @@ func (p *midnightParser) variableAssignment(first *midnightChain, line int) []as
 		lhs := make([]ast.Expr, len(ids))
 		for i, id := range ids {
 			lhs[i] = id.expr
+			p.recordAssign(id.expr, append([]ast.Expr{}, exprs...), i)
 		}
 		hoisted, exprs := p.hoistAssignment(lhs, exprs, line)
 		assign := midnightLine(&ast.AssignStmt{Lhs: lhs, Rhs: exprs}, line)
@@ -144,12 +145,14 @@ func (p *midnightParser) variableDeclaration(scope string, line int, isConst boo
 	names := []string{}
 	destructures := []*midnightDestructure{}
 	declared := []string{}
+	infos := []infoDecl{}
 	firstDecl := 0
 	if p.syms != nil {
 		firstDecl = len(p.syms.Decls)
 	}
 
 	p.list(func() {
+		first := p.declCount()
 		name, destructure := p.variable(scope)
 		if destructure != nil {
 			destructures = append(destructures, destructure)
@@ -161,7 +164,11 @@ func (p *midnightParser) variableDeclaration(scope string, line int, isConst boo
 			p.declareAt(name, scope, p.lastName)
 			declared = append(declared, name)
 		}
-		p.annotation()
+		d := infoDecl{first, 0, destructure, nil}
+		d.last = p.declCount()
+		d.typ = p.annotation()
+		p.recordDecl(d, DeclInfo{Index: len(infos)})
+		infos = append(infos, d)
 	})
 
 	// (the values can't refer to the names, ex. the x in `local x = x + 1`
@@ -187,6 +194,10 @@ func (p *midnightParser) variableDeclaration(scope string, line int, isConst boo
 
 	exprs := p.expressionList()
 	p.markRequires(firstDecl, names, destructures, exprs)
+	values := append([]ast.Expr{}, exprs...)
+	for i, d := range infos {
+		p.recordDecl(d, DeclInfo{Values: values, Index: i})
+	}
 	if isConst && len(destructures) == 0 {
 		for i, expr := range exprs {
 			exprs[i] = midnightFrozen(expr)

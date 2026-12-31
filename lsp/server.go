@@ -1,7 +1,7 @@
 // Package lsp is Midnight's language server (`midnight lsp`): diagnostics
 // (`midnight lint`), formatting (`midnight fmt`), go to definition (in the
 // file, through `require`, and to `global`s elsewhere in the workspace),
-// references, and document highlights.
+// references, document highlights, completion, and hover.
 package lsp
 
 import (
@@ -14,6 +14,7 @@ import (
 	"slices"
 
 	"github.com/taybart/midnight/parse"
+	"github.com/taybart/midnight/types"
 )
 
 type Server struct {
@@ -23,7 +24,8 @@ type Server struct {
 	root     string // workspace root (from rootUri), or ""
 	encoding string
 	opts     parse.MidnightOptions
-	globals  []string // from initializationOptions
+	// from initializationOptions
+	globals, libraries []string
 
 	// whether the client answers workspace/configuration (see diagnostics.go)
 	canConfigure bool
@@ -32,11 +34,16 @@ type Server struct {
 	pendingConfig map[int]string
 	nextID        int
 	luarcs        map[string]luarcGlobals
+	// the definition files in use, by their directories (see library.go)
+	libs map[string]*loadedLibrary
+	// what was last completed, for completionItem/resolve
+	completed []types.Item
 
 	// open documents, by path
 	docs map[string]string
 	// parsed files, by path (see analysis.go)
-	cache map[string]*cachedFile
+	cache     map[string]*cachedFile
+	workspace workspaceList
 
 	shutdown bool
 }
@@ -53,6 +60,7 @@ func Serve(in io.Reader, out, log io.Writer) error {
 		settings:      map[string]*docSettings{},
 		pendingConfig: map[int]string{},
 		luarcs:        map[string]luarcGlobals{},
+		libs:          map[string]*loadedLibrary{},
 	}
 	r := bufio.NewReader(in)
 	for {
@@ -119,6 +127,8 @@ func (s *Server) handle(msg *message) {
 				"documentFormattingProvider": true,
 				"referencesProvider":         true,
 				"documentHighlightProvider":  true,
+				"hoverProvider":              true,
+				"completionProvider":         map[string]any{"triggerCharacters": []string{".", ":", "'", "\""}, "resolveProvider": true},
 			},
 			"serverInfo": map[string]any{"name": "midnight"},
 		})
@@ -218,6 +228,24 @@ func (s *Server) handle(msg *message) {
 		}
 		s.reply(msg.ID, highlights)
 
+	case "textDocument/completion":
+		var p textDocumentPositionParams
+		if s.params(msg, &p) {
+			s.reply(msg.ID, s.completion(p))
+		}
+
+	case "completionItem/resolve":
+		var item completionItem
+		if s.params(msg, &item) {
+			s.reply(msg.ID, s.resolveCompletion(item))
+		}
+
+	case "textDocument/hover":
+		var p textDocumentPositionParams
+		if s.params(msg, &p) {
+			s.reply(msg.ID, s.hover(p))
+		}
+
 	case "initialized", "$/cancelRequest", "$/setTrace":
 		// nothing to do
 
@@ -238,7 +266,7 @@ func (s *Server) initialize(p initializeParams) {
 	s.canConfigure = p.Capabilities.Workspace.Configuration
 	var opts initializationOptions
 	_ = json.Unmarshal(p.InitializationOptions, &opts) // (anything but an object is no options)
-	s.globals = opts.Globals
+	s.globals, s.libraries = opts.Globals, opts.Library
 	if name := opts.MarkupFactory; name != "" {
 		if err := s.opts.SetMarkupFactory(name); err != nil {
 			s.logf("markupFactory: %v", err)

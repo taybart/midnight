@@ -101,7 +101,9 @@ func (p *midnightParser) indexChain(base ast.Expr) *midnightChain {
 		// or the next statement.
 		case p.is("(") && line == p.prevLine():
 			chain.isCall = true
-			chain.expr = midnightCall(chain.expr, p.arguments(), line)
+			call := midnightCall(chain.expr, p.arguments(), line)
+			p.recordCall(call)
+			chain.expr = call
 		case p.is("["):
 			p.consume()
 			chain.isCall = false
@@ -114,13 +116,19 @@ func (p *midnightParser) indexChain(base ast.Expr) *midnightChain {
 			if chain.chainLen == 0 {
 				p.field(p.index)
 			}
-			chain.finalBase, chain.finalIndex = chain.expr, midnightString(p.name(), line)
+			name := p.fieldName(chain.expr, false)
+			chain.finalBase, chain.finalIndex = chain.expr, midnightString(name, line)
 			chain.expr = midnightAttr(chain.expr, chain.finalIndex, line)
+			p.recordField(chain.expr, chain.finalBase, name)
 		case p.is(":"):
 			p.consume()
 			chain.isCall = true
-			method := p.name()
-			chain.expr = midnightLine(&ast.FuncCallExpr{Receiver: chain.expr, Method: method, Args: p.arguments()}, line)
+			method := p.fieldName(chain.expr, true)
+			call := midnightLine(&ast.FuncCallExpr{Receiver: chain.expr, Method: method}, line)
+			p.recordField(call, chain.expr, method)
+			call.Args = p.arguments()
+			p.recordCall(call)
+			chain.expr = call
 		default:
 			return chain
 		}
@@ -193,6 +201,9 @@ func (p *midnightParser) stringExpr() ast.Expr {
 func (p *midnightParser) tableConstructor() ast.Expr {
 	line := p.cur.Line
 	fields := []*ast.Field{}
+	table := midnightLine(&ast.TableExpr{}, line)
+	oldTable := p.table
+	p.table = table
 
 	p.surroundList("{", "}", true, func() {
 		next := p.tokens[p.index+1]
@@ -206,14 +217,18 @@ func (p *midnightParser) tableConstructor() ast.Expr {
 		} else if next.Type == midnightSymbol && next.Value == "=" {
 			keyLine := p.cur.Line
 			key := p.name()
+			tok := p.lastName
 			p.consume() // =
-			fields = append(fields, &ast.Field{Key: midnightString(key, keyLine), Value: p.expression(1)})
+			value := p.expression(1)
+			p.recordFieldAt(value, table, key, tok)
+			fields = append(fields, &ast.Field{Key: midnightString(key, keyLine), Value: value})
 		} else {
 			fields = append(fields, &ast.Field{Value: p.expression(1)})
 		}
 	})
 
-	table := midnightLine(&ast.TableExpr{Fields: fields}, line)
+	p.table = oldTable
+	table.Fields = fields
 	table.SetLastLine(p.prevLine()) // the closing brace
 	return table
 }
@@ -338,7 +353,7 @@ func (p *midnightParser) expression(minPrec int) ast.Expr {
 
 	for {
 		if minPrec <= midnightAsPrec && p.isAs() {
-			p.cast()
+			p.cast(expr)
 			continue
 		}
 		if p.cur.Type != midnightSymbol {

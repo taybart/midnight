@@ -192,7 +192,7 @@ func (p *midnightParser) matchExpression() ast.Expr {
 		}
 
 		armLine := p.cur.Line
-		condition := p.matchArmCondition(subject)
+		condition := p.matchArmCondition(subject, cond.subject)
 		value := p.condValue()
 		p.branch(",")
 
@@ -212,7 +212,15 @@ func (p *midnightParser) matchExpression() ast.Expr {
 // condExpr is the expression for a cond where it can't be lowered to
 // statements (see lowerableExpr).
 func (p *midnightParser) condExpr(cond *midnightCond) ast.Expr {
-	return p.lowerableExpr(cond, cond.line)
+	expr := p.lowerableExpr(cond, cond.line)
+	if p.info != nil {
+		values := []ast.Expr{}
+		for _, arm := range cond.arms {
+			values = append(values, arm.value)
+		}
+		p.info.Choices[expr] = append(values, cond.fallback)
+	}
+	return expr
 }
 
 // midnightTarget makes the statement that hands a lowered expression's value

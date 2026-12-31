@@ -1,0 +1,215 @@
+-- The standard library's types, for completion and hover (see types/std.go).
+-- It's ordinary Midnight that's only ever parsed. The `---` comments are what
+-- the editor shows.
+
+--- An open file.
+type File = {
+  --- Reads from the file: `'*a'` (everything), `'*l'` (a line, the default), `'*n'` (a number), or a number of bytes.
+  read: (self: File, ...: string | number) -> string?,
+  --- Writes strings or numbers. Returns nil and a message if it can't.
+  write: (self: File, ...: string | number) -> (boolean?, string?),
+  --- Iterates over the lines.
+  lines: (self: File) -> (() -> string),
+  close: (self: File) -> (boolean?, string?),
+  flush: (self: File) -> (boolean?, string?),
+  --- Moves to a position, and returns it (from the start of the file).
+  seek: (self: File, whence: ('set' | 'cur' | 'end')?, offset: number?) -> (number?, string?),
+  setvbuf: (self: File, mode: 'no' | 'full' | 'line', size: number?) -> boolean?,
+}
+type thread = any
+
+--- The table of global variables.
+global _G: { [string]: any } = {}
+--- The Lua version, ex. `Lua 5.1`.
+global _VERSION: string = ''
+--- The script's arguments.
+global arg: string[] = {}
+
+--- Raises an error with `message` when `value` is nil or false, otherwise returns its arguments.
+global function assert<T>(value: T?, message: any, ...: any): (T, any) {}
+global function collectgarbage(option: string?, arg: number?): number {}
+global function dofile(path: string): any {}
+--- Raises an error. `level` is whose position to add to the message: 1 is the caller of `error` (the default), 2 the function that called it, 0 none.
+global function error(message: any, level: number?): never {}
+global function getfenv(f: any): { [string]: any } {}
+global function getmetatable(value: any): any {}
+--- Iterates over a list, from 1 to the first nil.
+global function ipairs<T>(list: T[]): ((list: T[], i: number) -> (number, T)) {}
+global function load(fn: () -> string?, name: string?): (((...: any) -> any)?, string?) {}
+global function loadfile(path: string): (((...: any) -> any)?, string?) {}
+--- Compiles a string to a function. Returns nil and a message if it doesn't compile.
+global function loadstring(code: string, name: string?): (((...: any) -> any)?, string?) {}
+--- The key after `key` in a table, and its value.
+global function next<K, V>(t: { [K]: V }, key: K?): (K, V) {}
+--- Iterates over a table's keys and values, in no particular order.
+global function pairs<K, V>(t: { [K]: V }): ((t: { [K]: V }, key: K?) -> (K, V)) {}
+--- Calls `fn`. Returns true and what it returned, or false and the error.
+global function pcall(fn: (...: any) -> any, ...: any): (boolean, any) {}
+global function print(...: any): () {}
+global function rawequal(a: any, b: any): boolean {}
+global function rawget(t: any, key: any): any {}
+global function rawset<T>(t: T, key: any, value: any): T {}
+--- Loads a module, once.
+global function require(name: string): any {}
+--- The arguments from number `n` on, or how many there are for `'#'`.
+global function select(n: number | '#', ...: any): any {}
+global function setfenv(f: any, env: any): any {}
+--- Sets a table's metatable, and returns the table.
+global function setmetatable<T>(t: T, meta: any): T {}
+--- Converts to a number, or returns nil if it isn't one.
+global function tonumber(value: any, base: number?): number? {}
+global function tostring(value: any): string {}
+--- The type's name.
+global function type(value: any): 'nil' | 'number' | 'string' | 'boolean' | 'table' | 'function' | 'thread' | 'userdata' {}
+--- The items of a list, as separate values.
+global function unpack<T>(list: T[], first: number?, last: number?): (...: T) {}
+--- Like `pcall`, with a function that's called with the error.
+global function xpcall(fn: () -> any, handler: (err: any) -> any): (boolean, any) {}
+
+global string = {}
+--- The codes of the characters from `i` to `j`.
+function string.byte(s: string, i: number?, j: number?): (number, ...: number) {}
+--- A string of the characters with these codes.
+function string.char(...: number): string {}
+function string.dump(fn: any): string {}
+--- Finds the first match of a pattern: where it starts and ends, and its captures. `plain` finds the text as it is.
+function string.find(s: string, pattern: string, init: number?, plain: boolean?): (number?, number?, ...: string) {}
+--- Formats values, ex. `string.format('%s: %.2f', name, n)`.
+function string.format(format: string, ...: any): string {}
+--- Iterates over the matches of a pattern (its captures, if it has any).
+function string.gmatch(s: string, pattern: string): (() -> (string, ...: string)) {}
+--- Replaces matches of a pattern, and returns how many there were. `replacement` can be a string (`%1` is the first capture), a table, or a function.
+function string.gsub(s: string, pattern: string, replacement: any, n: number?): (string, number) {}
+function string.len(s: string): number {}
+function string.lower(s: string): string {}
+--- The captures of the first match of a pattern (or all of it, without captures), or nil.
+function string.match(s: string, pattern: string, init: number?): (string?, ...: string) {}
+function string.rep(s: string, n: number): string {}
+function string.reverse(s: string): string {}
+--- The characters from `i` to `j` (the end, by default). Negative numbers count from the end.
+function string.sub(s: string, i: number, j: number?): string {}
+function string.upper(s: string): string {}
+
+global table = {}
+--- Joins a list of strings or numbers.
+function table.concat(list: (string | number)[], separator: string?, i: number?, j: number?): string {}
+--- Makes a table read-only, and returns it.
+function table.freeze<T>(t: T): T {}
+--- Whether a table is read-only.
+function table.isfrozen(t: any): boolean {}
+function table.getn(list: any[]): number {}
+--- Adds a value to the end of a list, or `insert(list, position, value)` at a position.
+function table.insert(list: any[], value: any, ...: any): () {}
+--- The largest number that's a key.
+function table.maxn(t: any): number {}
+--- Removes an item (the last, by default), and returns it.
+function table.remove<T>(list: T[], position: number?): T? {}
+--- Sorts a list in place. `before` returns whether `a` goes before `b`.
+function table.sort<T>(list: T[], before: ((a: T, b: T) -> boolean)?): () {}
+
+global math = {}
+math.pi = 3.14
+--- Larger than any other number.
+math.huge = 1
+function math.abs(x: number): number {}
+function math.acos(x: number): number {}
+function math.asin(x: number): number {}
+function math.atan(x: number): number {}
+function math.atan2(y: number, x: number): number {}
+--- Rounds up.
+function math.ceil(x: number): number {}
+function math.cos(x: number): number {}
+function math.cosh(x: number): number {}
+function math.deg(x: number): number {}
+function math.exp(x: number): number {}
+--- Rounds down.
+function math.floor(x: number): number {}
+function math.fmod(x: number, y: number): number {}
+function math.frexp(x: number): (number, number) {}
+function math.ldexp(m: number, e: number): number {}
+function math.log(x: number): number {}
+function math.log10(x: number): number {}
+function math.max(x: number, ...: number): number {}
+function math.min(x: number, ...: number): number {}
+function math.mod(x: number, y: number): number {}
+--- The whole part, and the fraction.
+function math.modf(x: number): (number, number) {}
+function math.pow(x: number, y: number): number {}
+function math.rad(x: number): number {}
+--- A random number from 0 to 1, or a whole one from 1 to `m`, or from `m` to `n`.
+function math.random(m: number?, n: number?): number {}
+function math.randomseed(seed: number): () {}
+function math.sin(x: number): number {}
+function math.sinh(x: number): number {}
+function math.sqrt(x: number): number {}
+function math.tan(x: number): number {}
+function math.tanh(x: number): number {}
+
+global io = {}
+io.stdin = nil as File
+io.stdout = nil as File
+io.stderr = nil as File
+function io.close(file: File?): boolean? {}
+function io.flush(): () {}
+function io.input(file: (File | string)?): File {}
+--- Iterates over the lines of a file.
+function io.lines(path: string?): (() -> string) {}
+--- Opens a file. Returns nil and a message if it can't.
+function io.open(path: string, mode: ('r' | 'w' | 'a' | 'r+' | 'w+' | 'a+' | 'rb' | 'wb' | 'ab')?): (File?, string?) {}
+function io.output(file: (File | string)?): File {}
+--- Runs a command, to read its output or write its input.
+function io.popen(command: string, mode: ('r' | 'w')?): (File?, string?) {}
+function io.read(...: string | number): string? {}
+function io.tmpfile(): File {}
+function io.type(value: any): ('file' | 'closed file')? {}
+function io.write(...: string | number): () {}
+
+global os = {}
+--- Seconds of processor time used.
+function os.clock(): number {}
+--- The date and time as a string, or with the format `'*t'`, a table.
+function os.date(format: string?, time: number?): any {}
+function os.difftime(a: number, b: number): number {}
+function os.execute(command: string?): number {}
+function os.exit(code: number?): never {}
+function os.getenv(name: string): string? {}
+function os.remove(path: string): (boolean?, string?) {}
+function os.rename(from: string, to: string): (boolean?, string?) {}
+function os.setenv(name: string, value: string): (boolean?, string?) {}
+function os.setlocale(locale: string?, category: string?): string? {}
+--- Seconds since 1970, now or at a date.
+function os.time(date: { year: number, month: number, day: number, hour: number?, min: number?, sec: number?, isdst: boolean? }?): number {}
+function os.tmpname(): string {}
+
+global coroutine = {}
+function coroutine.create(fn: any): thread {}
+function coroutine.resume(co: thread, ...: any): (boolean, any) {}
+function coroutine.running(): thread {}
+function coroutine.status(co: thread): 'running' | 'suspended' | 'normal' | 'dead' {}
+--- A function that resumes a coroutine each time it's called.
+function coroutine.wrap(fn: any): ((...: any) -> any) {}
+function coroutine.yield(...: any): any {}
+
+global package = {}
+package.loaded = {} as { [string]: any }
+package.path = ''
+package.cpath = ''
+package.config = ''
+package.preload = {} as { [string]: any }
+package.loaders = {} as any[]
+
+global debug = {}
+function debug.getinfo(level: any, what: string?): any {}
+function debug.getlocal(level: any, i: number): (string?, any) {}
+function debug.getmetatable(value: any): any {}
+function debug.getupvalue(fn: any, i: number): (string?, any) {}
+function debug.setmetatable(value: any, meta: any): any {}
+function debug.traceback(message: any, level: number?): string {}
+
+global bit32 = {}
+function bit32.band(...: number): number {}
+function bit32.bnot(x: number): number {}
+function bit32.bor(...: number): number {}
+function bit32.bxor(...: number): number {}
+function bit32.lshift(x: number, n: number): number {}
+function bit32.rshift(x: number, n: number): number {}

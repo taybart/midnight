@@ -128,6 +128,7 @@ type initializeParams struct {
 type initializationOptions struct {
 	MarkupFactory string   `json:"markupFactory"`
 	Globals       []string `json:"globals"`
+	Library       []string `json:"library"`
 }
 
 type didOpenParams struct {

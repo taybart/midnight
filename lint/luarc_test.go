@@ -85,6 +85,33 @@ func TestLuarcGlobals(t *testing.T) {
 	}
 }
 
+func TestProjectLibraries(t *testing.T) {
+	root := t.TempDir()
+	for path, content := range map[string]string{
+		"midnight.json":    `{ "types": { "lib": ["types", "missing"] } }`,
+		"types/app.d.mn":   "type T = number\nglobal app: T = 0\nlocal hidden = 1\n",
+		"types/script.mn":  "global not_a_definition = 1\n",
+		"types/old.lua":    "legacy = {}\n",
+		"src/deep/main.mn": "",
+	} {
+		path = filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(root, "src/deep")
+	globals, err := ProjectGlobals(dir)
+	if want := []string{"app", "legacy"}; err != nil || !reflect.DeepEqual(globals, want) {
+		t.Errorf("globals: got %v, %v, want %v", globals, err, want)
+	}
+	if got := Libraries(dir); len(got) != 2 || got[0] != filepath.Join(root, "types") {
+		t.Errorf("libraries: got %v", got)
+	}
+}
+
 func TestParseJSONC(t *testing.T) {
 	got, err := parseJSONC([]byte(`// lua-language-server allows comments
 	{

@@ -178,7 +178,14 @@ func (p *midnightParser) catchExpression(lhs ast.Expr) ast.Expr {
 	if c.value == nil {
 		p.exitingCatches = append(p.exitingCatches, c)
 	}
-	return p.lowerableExpr(c, c.line)
+	expr := p.lowerableExpr(c, c.line)
+	if p.info != nil {
+		p.info.Choices[expr] = []ast.Expr{lhs}
+		if c.value != nil {
+			p.info.Choices[expr] = append(p.info.Choices[expr], c.value)
+		}
+	}
+	return expr
 }
 
 // catchStatement parses `<call> catch [name] { ... }` as a statement.
@@ -225,6 +232,7 @@ func (p *midnightParser) catchBody(c *midnightCatch, isExpression bool) {
 	if !p.is("{") {
 		c.name = p.name()
 		p.declareAt(c.name, midnightScopeLocal, p.lastName)
+		p.recordDecl(infoDecl{first: p.declCount() - 1, last: p.declCount()}, DeclInfo{Kind: DeclError})
 	}
 
 	bodyLine := p.cur.Line

@@ -68,20 +68,32 @@ func (p *midnightParser) classDeclaration(scope string) []ast.Stmt {
 	nameTok := p.lastName
 
 	stmts := []ast.Stmt{}
-	emptyTable := func() ast.Expr { return midnightLine(&ast.TableExpr{Fields: []*ast.Field{}}, line) }
+	table := midnightLine(&ast.TableExpr{Fields: []*ast.Field{}}, line)
+
+	oldClass := p.class
+	p.class = &ClassInfo{Name: name, Table: table}
+	defer func() { p.class = oldClass }()
+	if p.info != nil {
+		p.info.Classes[table] = p.class
+	}
 
 	switch scope {
 	case midnightScopeLocal:
 		p.declareAt(name, scope, nameTok)
-		stmts = append(stmts, midnightLocal([]string{name}, []ast.Expr{emptyTable()}, line))
+		stmts = append(stmts, midnightLocal([]string{name}, []ast.Expr{table}, line))
+		p.recordDecl(infoDecl{first: p.declCount() - 1, last: p.declCount()}, DeclInfo{Values: []ast.Expr{table}})
 	case "":
 		p.checkAssignable(name, false, line) // (a bare `class X` assigns X)
 		p.ref(name, nameTok, 0)
 		scope = p.lookup(name)
-		stmts = append(stmts, midnightAssign(p.target(name, scope, line), emptyTable(), line))
+		target := p.target(name, scope, line)
+		p.recordName(target, name)
+		p.recordAssign(target, []ast.Expr{table}, 0)
+		stmts = append(stmts, midnightAssign(target, table, line))
 	default:
 		p.declareAt(name, scope, nameTok)
-		stmts = append(stmts, midnightAssign(p.target(name, scope, line), emptyTable(), line))
+		p.recordDecl(infoDecl{first: p.declCount() - 1, last: p.declCount()}, DeclInfo{Values: []ast.Expr{table}})
+		stmts = append(stmts, midnightAssign(p.target(name, scope, line), table, line))
 	}
 
 	// Fresh nodes for each reference to the class (AST nodes aren't shared).
@@ -91,8 +103,15 @@ func (p *midnightParser) classDeclaration(scope string) []ast.Stmt {
 	if p.branch(":") {
 		parts := []string{p.name()}
 		p.ref(parts[0], p.lastName, 0)
+		root := p.target(parts[0], p.lookup(parts[0]), line)
+		p.recordName(root, parts[0])
+		p.class.Parent = root
 		for p.branch(".") {
-			parts = append(parts, p.name())
+			part := p.fieldName(p.class.Parent, false)
+			parts = append(parts, part)
+			expr := midnightAttr(p.class.Parent, midnightString(part, line), line)
+			p.recordField(expr, p.class.Parent, part)
+			p.class.Parent = expr
 		}
 		baseScope := p.lookup(parts[0])
 		parent = func(line int) ast.Expr {
@@ -219,11 +238,13 @@ func (p *midnightParser) inheritMetamethods(class, parent func(int) ast.Expr, li
 func (p *midnightParser) classMember(class func(int) ast.Expr) (stmts []ast.Stmt, isNew bool) {
 	line := p.cur.Line
 	name := p.name()
+	tok := p.lastName
 
 	// `static` is contextual: `static = 1` and `static() {}` are a field and
 	// a method named static.
 	if name == "static" && p.cur.Type == midnightWord {
 		name = p.name()
+		tok = p.lastName
 		if !p.is("(") && !p.is("<") {
 			if p.is("=") || p.is(":") {
 				p.throw(p.cur.Line, "fields are already static (remove 'static')")
@@ -236,19 +257,29 @@ func (p *midnightParser) classMember(class func(int) ast.Expr) (stmts []ast.Stmt
 		// function Class.name(...), w/o self. A static `new` is a constructor
 		// that builds its instance itself.
 		target := midnightAttr(class(line), midnightString(name, line), line)
-		fn := p.functionBody(line)
+		oldSelf := p.self
+		p.self = nil
+		fn := p.functionBody(line, nil)
+		p.self = oldSelf
+		p.recordMember(MemberInfo{Name: name, Value: fn, IsStatic: true}, tok)
 		return []ast.Stmt{midnightLine(&ast.FuncDefStmt{Name: &ast.FuncName{Func: target}, Func: fn}, line)}, name == "new"
 	}
 
+	var typ TypeExpr
 	if p.is(":") {
-		p.annotation()
+		typ = p.annotation()
 		if !p.is("=") {
+			p.recordMember(MemberInfo{Name: name, Type: typ}, tok)
 			return nil, false // only declared (`name: T`), so there's nothing to do
 		}
 	}
 
 	if p.branch("=") {
+		oldTable := p.table
+		p.table = p.class.Table // (`self` in `name = () => ...`)
 		exprs := []ast.Expr{p.expression(1)}
+		p.table = oldTable
+		p.recordMember(MemberInfo{Name: name, Type: typ, Value: exprs[0]}, tok)
 		hoisted, exprs := p.hoistValues(exprs, line)
 		assign := midnightAssign(midnightAttr(class(line), midnightString(name, line), line), exprs[0], line)
 		return append(stmts, p.hoistBlock(hoisted, assign, line)), false
@@ -267,7 +298,8 @@ func (p *midnightParser) classMember(class func(int) ast.Expr) (stmts []ast.Stmt
 		create := midnightCall(midnightIdent("setmetatable", line), []ast.Expr{instance, class(line)}, line)
 		self := midnightLocal([]string{"self"}, []ast.Expr{create}, line)
 
-		fn := p.classFunction(line, []ast.Stmt{self})
+		fn := p.classFunction(line, []ast.Stmt{self}, false)
+		p.recordMember(MemberInfo{Name: name, Value: fn}, tok)
 		if n := len(fn.Stmts); n == 0 || !isReturn(fn.Stmts[n-1]) {
 			ret := midnightLine(&ast.ReturnStmt{Exprs: []ast.Expr{midnightIdent("self", fn.LastLine())}}, fn.LastLine())
 			fn.Stmts = append(fn.Stmts, ret)
@@ -278,17 +310,19 @@ func (p *midnightParser) classMember(class func(int) ast.Expr) (stmts []ast.Stmt
 	}
 
 	// function Class:name(...)
-	fn := p.classFunction(line, nil)
+	fn := p.classFunction(line, nil, true)
+	p.recordMember(MemberInfo{Name: name, Value: fn}, tok)
 	return []ast.Stmt{midnightLine(&ast.FuncDefStmt{Name: &ast.FuncName{Receiver: class(line), Method: name}, Func: fn}, line)}, false
 }
 
 // classFunction parses the parameters and body of a class member, w/ `self`
 // declared, and `setup` run before the parameter defaults.
-func (p *midnightParser) classFunction(line int, setup []ast.Stmt) *ast.FunctionExpr {
+func (p *midnightParser) classFunction(line int, setup []ast.Stmt, isMethod bool) *ast.FunctionExpr {
 	oldIsVarargs := p.isVarargs
 
 	defer p.functionBounds()()
 	p.declare("self", midnightScopeLocal)
+	p.self, p.fn.HasSelf = &SelfInfo{Class: p.class}, isMethod
 
 	p.typeParams()
 	parList, prelude := p.parameters()
@@ -301,6 +335,7 @@ func (p *midnightParser) classFunction(line int, setup []ast.Stmt) *ast.Function
 	fn := &ast.FunctionExpr{ParList: parList, Stmts: stmts}
 	fn.SetLine(line)
 	fn.SetLastLine(lastLine)
+	p.recordFunc(fn)
 	return fn
 }
 

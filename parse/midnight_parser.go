@@ -121,6 +121,12 @@ type midnightParser struct {
 	declIDs  []map[string]int
 	lastName int
 	types    *Types // nil unless collecting (see midnight_types.go)
+	info     *Info  // nil unless collecting (see midnight_info.go)
+	// The function and class being parsed, and what `self` is in it (or nil).
+	fn    *FuncInfo
+	class *ClassInfo
+	self  *SelfInfo
+	table ast.Expr // the innermost table constructor, outside of functions in it
 
 	// Names declared w/ `module` at the top level, in declaration order.
 	moduleNames []string
@@ -186,7 +192,13 @@ func ParseMidnightWithOptions(reader io.Reader, name string, opts MidnightOption
 	if midnightHasModuleKeyword(tokens) {
 		pre = newMidnightParser(name, tokens, opts, nil)
 		if _, err := pre.run(); err != nil {
-			return nil, err
+			if opts.Symbols == nil {
+				return nil, err
+			}
+			// (go on to the same error, to collect what's before it)
+			defer func(preErr error) {
+				chunk, err = nil, preErr
+			}(err)
 		}
 	}
 
@@ -194,6 +206,10 @@ func ParseMidnightWithOptions(reader io.Reader, name string, opts MidnightOption
 	p.types = opts.Types
 	if opts.Symbols != nil {
 		p.syms, p.declIDs = opts.Symbols, []map[string]int{{}}
+		if p.types != nil {
+			p.types.Info = NewInfo()
+			p.info = p.types.Info
+		}
 		defer p.linkSymbols()
 	}
 	return p.run()
@@ -390,12 +406,13 @@ func (p *midnightParser) popScope() {
 // functionBounds starts the scope of a function's parameters and body. The
 // returned function ends it.
 func (p *midnightParser) functionBounds() func() {
-	oldScope, oldHoisted := p.functionScope, p.hoisted
+	oldScope, oldHoisted, oldFn, oldSelf, oldTable := p.functionScope, p.hoisted, p.fn, p.self, p.table
+	p.fn, p.table = &FuncInfo{}, nil
 	p.functionScope, p.hoisted = len(p.scopes), 0
 	p.pushScope()
 	return func() {
 		p.popScope()
-		p.functionScope, p.hoisted = oldScope, oldHoisted
+		p.functionScope, p.hoisted, p.fn, p.self, p.table = oldScope, oldHoisted, oldFn, oldSelf, oldTable
 	}
 }
 
@@ -493,7 +510,9 @@ func (p *midnightParser) nameExpr(line int) ast.Expr {
 	}
 	name := p.name()
 	p.ref(name, p.lastName, 0)
-	return p.resolve(name, line)
+	expr := p.resolve(name, line)
+	p.recordName(expr, name)
+	return expr
 }
 
 func (p *midnightParser) resolve(name string, line int) ast.Expr {

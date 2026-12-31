@@ -63,6 +63,7 @@ func (p *midnightParser) returnStmt() ast.Stmt {
 		}
 	}
 
+	p.recordReturn(exprs)
 	if stmt := p.returnCond(exprs, line); stmt != nil {
 		return stmt
 	}
@@ -86,6 +87,8 @@ func (p *midnightParser) parameters() (*ast.ParList, []ast.Stmt) {
 
 		if p.branch("...") {
 			parList.HasVargs = true
+			p.fn.IsVararg = true
+			first := p.declCount()
 
 			if p.cur.Type == midnightWord {
 				name := p.name()
@@ -93,7 +96,8 @@ func (p *midnightParser) parameters() (*ast.ParList, []ast.Stmt) {
 				varargs := midnightLine(&ast.TableExpr{Fields: []*ast.Field{{Value: midnightLine(&ast.Comma3Expr{}, line)}}}, line)
 				prelude = append(prelude, midnightLocal([]string{name}, []ast.Expr{varargs}, line))
 			}
-			p.annotation()
+			p.fn.VarargType = p.annotation()
+			p.recordDecl(infoDecl{first: first, last: p.declCount()}, DeclInfo{Kind: DeclParam, Func: p.fn, Index: -1})
 
 			p.branch(",")
 			if !p.is(")") {
@@ -102,20 +106,26 @@ func (p *midnightParser) parameters() (*ast.ParList, []ast.Stmt) {
 			return
 		}
 
+		first := p.declCount()
+		param := ParamInfo{}
 		name, destructure := p.variable(midnightScopeLocal)
 		if destructure != nil {
 			name = destructure.tmpName
 			destructure.declareAll(p, midnightScopeLocal)
 		} else {
+			param.Name = name
 			p.declareAt(name, midnightScopeLocal, p.lastName)
 		}
 
 		parList.Names = append(parList.Names, name)
-		p.annotation()
+		param.Type = p.annotation()
+		p.recordDecl(infoDecl{first, p.declCount(), destructure, param.Type}, DeclInfo{Kind: DeclParam, Func: p.fn, Index: len(p.fn.Params)})
 
 		if p.branch("=") {
-			prelude = append(prelude, p.defaultValue(midnightIdent(name, line), p.expression(1), line))
+			param.Default = p.expression(1)
+			prelude = append(prelude, p.defaultValue(midnightIdent(name, line), param.Default, line))
 		}
+		p.fn.Params = append(p.fn.Params, param)
 
 		if destructure != nil {
 			prelude = append(prelude, midnightLocal(destructure.names, nil, line))
@@ -143,6 +153,7 @@ func (p *midnightParser) functionBlock() ([]ast.Stmt, int) {
 func (p *midnightParser) arrowFunction() ast.Expr {
 	line := p.cur.Line
 	oldIsVarargs := p.isVarargs
+	table := p.table
 
 	defer p.functionBounds()()
 
@@ -157,6 +168,7 @@ func (p *midnightParser) arrowFunction() ast.Expr {
 		p.isVarargs = false
 		parList = &ast.ParList{Names: []string{}}
 
+		first := p.declCount()
 		name, destructure := p.variable(midnightScopeLocal)
 		if destructure != nil {
 			parList.Names = append(parList.Names, destructure.tmpName)
@@ -167,6 +179,8 @@ func (p *midnightParser) arrowFunction() ast.Expr {
 			p.declareAt(name, midnightScopeLocal, p.lastName)
 			parList.Names = append(parList.Names, name)
 		}
+		p.recordDecl(infoDecl{first: first, last: p.declCount(), destructure: destructure}, DeclInfo{Kind: DeclParam, Func: p.fn})
+		p.fn.Params = append(p.fn.Params, ParamInfo{Name: name})
 	}
 
 	fatArrow := false
@@ -174,6 +188,10 @@ func (p *midnightParser) arrowFunction() ast.Expr {
 	case p.branch("->"):
 	case p.branch("=>"):
 		fatArrow = true
+		p.self, p.fn.HasSelf = nil, true
+		if table != nil {
+			p.self = &SelfInfo{Table: table}
+		}
 		parList.Names = append([]string{"self"}, parList.Names...)
 	case p.cur.Type == midnightEOF:
 		p.throwEOF("unexpected eof (expected '->' or '=>')")
@@ -194,6 +212,7 @@ func (p *midnightParser) arrowFunction() ast.Expr {
 		} else {
 			exprs = append(exprs, p.expression(1))
 		}
+		p.recordReturn(exprs)
 		if stmt := p.returnCond(exprs, returnLine); stmt != nil {
 			body = []ast.Stmt{stmt}
 		} else {
@@ -207,14 +226,19 @@ func (p *midnightParser) arrowFunction() ast.Expr {
 	fn := &ast.FunctionExpr{ParList: parList, Stmts: append(prelude, body...), FatArrow: fatArrow}
 	fn.SetLine(line)
 	fn.SetLastLine(lastLine)
+	p.recordFunc(fn)
 	return fn
 }
 
-// functionBody parses the parameters and body of a function declaration.
-func (p *midnightParser) functionBody(line int) *ast.FunctionExpr {
+// functionBody parses the parameters and body of a function declaration. self is
+// what `self` is in it, or nil.
+func (p *midnightParser) functionBody(line int, self *SelfInfo) *ast.FunctionExpr {
 	oldIsVarargs := p.isVarargs
 
 	defer p.functionBounds()()
+	if self != nil {
+		p.self, p.fn.HasSelf = self, true
+	}
 
 	p.typeParams()
 	parList, prelude := p.parameters()
@@ -226,6 +250,7 @@ func (p *midnightParser) functionBody(line int) *ast.FunctionExpr {
 	fn := &ast.FunctionExpr{ParList: parList, Stmts: append(prelude, body...)}
 	fn.SetLine(line)
 	fn.SetLastLine(lastLine)
+	p.recordFunc(fn)
 	return fn
 }
 
@@ -243,12 +268,17 @@ func (p *midnightParser) functionDeclaration(scope string) ast.Stmt {
 
 	if scope == midnightScopeLocal {
 		p.declareAt(baseName, scope, baseTok)
-		return midnightLocal([]string{baseName}, []ast.Expr{p.functionBody(line)}, line)
+		id := p.declCount() - 1
+		fn := p.functionBody(line, nil)
+		p.recordDecl(infoDecl{first: id, last: id + 1}, DeclInfo{Values: []ast.Expr{fn}})
+		return midnightLocal([]string{baseName}, []ast.Expr{fn}, line)
 	}
 
 	var signature ast.Expr
+	decl := -1
 	if scope != "" {
 		p.declareAt(baseName, scope, baseTok)
+		decl = p.declCount() - 1
 		signature = p.target(baseName, scope, line)
 	} else {
 		if !p.is(".") && !p.is(":") {
@@ -256,18 +286,36 @@ func (p *midnightParser) functionDeclaration(scope string) ast.Stmt {
 		}
 		p.ref(baseName, baseTok, 0)
 		signature = p.resolve(baseName, line)
+		p.recordName(signature, baseName)
 	}
 
+	field := func(isMethod bool) (expr, object ast.Expr, name string) {
+		object = signature
+		name = p.fieldName(object, isMethod)
+		expr = midnightAttr(object, midnightString(name, line), line)
+		p.recordField(expr, object, name)
+		return expr, object, name
+	}
 	for p.branch(".") {
-		signature = midnightAttr(signature, midnightString(p.name(), line), line)
+		signature, _, _ = field(false)
 	}
 
 	name := &ast.FuncName{Func: signature}
+	target := signature
+	var self *SelfInfo
 	if p.branch(":") {
-		name = &ast.FuncName{Receiver: signature, Method: p.name()}
+		expr, receiver, method := field(true)
+		name = &ast.FuncName{Receiver: receiver, Method: method}
+		target, self = expr, &SelfInfo{Receiver: receiver}
 	}
 
-	return midnightLine(&ast.FuncDefStmt{Name: name, Func: p.functionBody(line)}, line)
+	fn := p.functionBody(line, self)
+	if decl >= 0 {
+		p.recordDecl(infoDecl{first: decl, last: decl + 1}, DeclInfo{Values: []ast.Expr{fn}})
+	} else {
+		p.recordAssign(target, []ast.Expr{fn}, 0)
+	}
+	return midnightLine(&ast.FuncDefStmt{Name: name, Func: fn}, line)
 }
 
 /* }}} */

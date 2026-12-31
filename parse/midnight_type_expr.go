@@ -41,6 +41,8 @@ type TypeField struct {
 	Name string
 	Key  TypeExpr
 	Type TypeExpr
+	// Where the name is in the source (byte offsets).
+	Start, End int
 }
 
 // TypeFunction is `(a: A, ...: B) -> R`.

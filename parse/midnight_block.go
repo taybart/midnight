@@ -63,6 +63,7 @@ func (p *midnightParser) forLoop() ast.Stmt {
 
 		p.pushScope()
 		p.declareAt(name, midnightScopeLocal, nameTok)
+		p.recordDecl(infoDecl{first: p.declCount() - 1, last: p.declCount()}, DeclInfo{Kind: DeclCount})
 		stmts := p.loopBlock()
 		p.popScope()
 
@@ -77,8 +78,10 @@ func (p *midnightParser) forLoop() ast.Stmt {
 	declared := []string{}
 	declaredToks := []int{}
 	prelude := []ast.Stmt{}
+	infos := []infoDecl{}
 
 	p.list(func() {
+		first := len(declared)
 		varLine := p.cur.Line
 		name, destructure := p.variable(midnightScopeLocal)
 		if destructure != nil {
@@ -92,17 +95,23 @@ func (p *midnightParser) forLoop() ast.Stmt {
 			declared = append(declared, name)
 			declaredToks = append(declaredToks, p.lastName)
 		}
-		p.annotation()
+		infos = append(infos, infoDecl{first, len(declared), destructure, p.annotation()})
 	})
 
 	p.expect("in")
 	var exprs []ast.Expr
 	p.header(func() { exprs = p.expressionList() })
+	values := exprs
 	hoisted, exprs := p.hoistExprs(exprs)
 
 	p.pushScope()
+	first := p.declCount()
 	for i, name := range declared {
 		p.declareAt(name, midnightScopeLocal, declaredToks[i])
+	}
+	for i, d := range infos {
+		d.first, d.last = d.first+first, d.last+first
+		p.recordDecl(d, DeclInfo{Kind: DeclLoop, Values: values, Index: i})
 	}
 	stmts := append(prelude, p.loopBlock()...)
 	p.popScope()
@@ -201,7 +210,8 @@ func (p *midnightParser) matchStatement() ast.Stmt {
 
 	subjectName := p.newTmpName()
 	subject := midnightIdent(subjectName, line)
-	stmts, value := p.hoistExpr(p.headerExpression())
+	header := p.headerExpression()
+	stmts, value := p.hoistExpr(header)
 	stmts = append(stmts, midnightLocal([]string{subjectName}, []ast.Expr{value}, line))
 
 	var root, last *ast.IfStmt
@@ -218,7 +228,7 @@ func (p *midnightParser) matchStatement() ast.Stmt {
 		}
 
 		armLine := p.cur.Line
-		condition := p.matchArmCondition(subject)
+		condition := p.matchArmCondition(subject, header)
 		var hoisted []ast.Stmt
 		if condition != nil {
 			hoisted, condition = p.hoistExpr(condition)
@@ -257,8 +267,8 @@ func (p *midnightParser) matchStatement() ast.Stmt {
 }
 
 // matchArmCondition parses `pattern {'|' pattern} ['if' guard] '=>'`, returning
-// nil for a catch all arm (`_ =>`).
-func (p *midnightParser) matchArmCondition(subject ast.Expr) ast.Expr {
+// nil for a catch all arm (`_ =>`). subject is the local with the value matched.
+func (p *midnightParser) matchArmCondition(subject, value ast.Expr) ast.Expr {
 	line := p.cur.Line
 
 	oldArmArrowIndex := p.armArrowIndex
@@ -271,7 +281,9 @@ func (p *midnightParser) matchArmCondition(subject ast.Expr) ast.Expr {
 	} else {
 		for {
 			// Patterns stop before `|` (bitwise or), so `|` separates them.
-			pattern := midnightLine(&ast.RelationalOpExpr{Operator: "==", Lhs: subject, Rhs: p.expression(midnightBinops["|"].prec + 1)}, line)
+			rhs := p.expression(midnightBinops["|"].prec + 1)
+			p.recordCompare(value, rhs)
+			pattern := midnightLine(&ast.RelationalOpExpr{Operator: "==", Lhs: subject, Rhs: rhs}, line)
 			if condition == nil {
 				condition = pattern
 			} else {

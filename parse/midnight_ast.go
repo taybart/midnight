@@ -89,8 +89,12 @@ func (p *midnightParser) binop(op string, line int, lhs, rhs ast.Expr) ast.Expr 
 	case "&&":
 		return midnightLine(&ast.LogicalOpExpr{Operator: "and", Lhs: lhs, Rhs: rhs}, line)
 	case "!=":
+		p.recordCompare(lhs, rhs)
 		return midnightLine(&ast.RelationalOpExpr{Operator: "~=", Lhs: lhs, Rhs: rhs}, line)
 	case "==", "<", "<=", ">", ">=":
+		if op == "==" {
+			p.recordCompare(lhs, rhs)
+		}
 		return midnightLine(&ast.RelationalOpExpr{Operator: op, Lhs: lhs, Rhs: rhs}, line)
 	case "..":
 		return midnightLine(&ast.StringConcatOpExpr{Lhs: lhs, Rhs: rhs}, line)

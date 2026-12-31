@@ -147,22 +147,27 @@ func lintFile(path string, isMidnight bool, midnightOpts parse.MidnightOptions, 
 	return lintSource(source, path, isMidnight, midnightOpts, opts)
 }
 
-// luarcCache holds the globals of each .luarc.json seen, by path.
+// luarcCache holds the globals of the .luarc.json and midnight.json for each
+// directory seen.
 type luarcCache map[string][]string
 
-// options adds the globals from the .luarc.json nearest dir (if any) to opts.
+// options adds the globals from the .luarc.json nearest dir, and the libraries of
+// the midnight.json, to opts.
 func (c luarcCache) options(dir string, opts lint.Options) (lint.Options, error) {
-	path := lint.FindLuarc(dir)
-	if path == "" {
-		return opts, nil
-	}
-	globals, ok := c[path]
+	globals, ok := c[dir]
 	if !ok {
 		var err error
-		if globals, err = lint.LuarcGlobals(path); err != nil {
+		if path := lint.FindLuarc(dir); path != "" {
+			if globals, err = lint.LuarcGlobals(path); err != nil {
+				return opts, err
+			}
+		}
+		project, err := lint.ProjectGlobals(dir)
+		if err != nil {
 			return opts, err
 		}
-		c[path] = globals
+		globals = append(globals, project...)
+		c[dir] = globals
 	}
 	opts.Globals = append(append([]string{}, opts.Globals...), globals...)
 	return opts, nil

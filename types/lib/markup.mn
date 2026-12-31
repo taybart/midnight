@@ -1,0 +1,52 @@
+-- The types of `require('midnight.markup')` (see docs/MARKUP.md).
+
+--- A markup element, or anything else that can be rendered.
+type Element = { tag: any, props: { [string]: any } }
+
+--- An element (`tag` is a string), component (a function), or fragment (nil).
+module function h(tag: any, props: { [string]: any }?, ...: any): Element {}
+--- Renders to an HTML string.
+module function render(node: any): string {}
+--- Renders a whole page, starting with `<!DOCTYPE html>`.
+module function document(node: any): string {}
+--- Trusted HTML, rendered as it is.
+module function raw(html: string): Element {}
+--- A list of `fn(value, index)`.
+module function map<T, U>(list: T[], fn: (value: T, index: number) -> U): U[] {}
+--- Escapes text for HTML.
+module function escape(text: any): string {}
+--- Joins class names. false and nil are dropped, and tables flattened.
+module function cx(...: any): string {}
+--- Whether `value` was built by `h`.
+module function is_element(value: any): boolean {}
+--- A table that's kept between renders of a component.
+module function state<T>(init: T): T {}
+-- (the class names in the rules T, see expand in generic.go)
+type ClassNames<T> = { [string]: string }
+--- Scoped styles. Returns their class names, by the names in `rules`.
+module function css<T>(rules: T): ClassNames<T> {}
+--- All styles, as a `<style>`.
+module function styles(): any {}
+--- Components for the custom elements of a js module, by name.
+module function elements(src: string, tags: any): { [string]: any } {}
+--- The scripts of the element libraries used in the last render.
+module function scripts(): any {}
+--- Makes `root()` the interactive page, and returns it.
+module function mount(root: () -> any, options: { rpc: string?, headers: any, morph: any }?): any {}
+--- Runs an action. Returns what changed.
+module function dispatch(id: string, data: any): { headers: any, body: string } {}
+module function session(...: any): any {}
+module function stream(...: any): any {}
+module function is_interactive(...: any): boolean {}
+module function json(value: any): any {}
+module function json_text(value: any): string {}
+module function array(list: any): any {}
+module function object(t: any): any {}
+module function errors(...: any): any {}
+--- The usual `<head>` tags: title, description, og tags.
+module function Meta(props: { title: string?, description: string?, url: string?, image: string?, image_alt: string?, site_name: string?, type: string?, twitter: string?, theme_color: string?, icon: string? }): Element {}
+module function Data(props: any): Element {}
+--- Shows `fallback` until its children are rendered.
+module function Loading(props: { fallback: any, children: any }): Element {}
+--- Shows its children, or `fallback` if they fail.
+module function Errored(props: { fallback: any, children: any }): Element {}

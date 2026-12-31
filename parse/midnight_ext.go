@@ -16,6 +16,12 @@ func IsMidnightPath(path string) bool {
 	return false
 }
 
+// IsDefinitionPath reports whether path is a definition file, ex. `app.d.mn`:
+// types for something that isn't written in Midnight. It's never run or compiled.
+func IsDefinitionPath(path string) bool {
+	return IsMidnightPath(path) && strings.HasSuffix(TrimMidnightExt(path), ".d")
+}
+
 // TrimMidnightExt removes a Midnight extension from path, if it has one.
 func TrimMidnightExt(path string) string {
 	for _, ext := range Extensions {

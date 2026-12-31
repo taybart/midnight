@@ -205,7 +205,7 @@ func compileTargets(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		if !d.IsDir() && parse.IsMidnightPath(path) {
+		if !d.IsDir() && parse.IsMidnightPath(path) && !parse.IsDefinitionPath(path) {
 			files = append(files, path)
 		}
 		return nil

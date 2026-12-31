@@ -18,6 +18,8 @@ import (
 // tooling, ex. the formatter). Set MidnightOptions.Types to collect it.
 type Types struct {
 	Spans []TypeSpan
+	// Set when MidnightOptions.Symbols is too (see midnight_info.go).
+	Info *Info
 }
 
 // TypeSpan is a piece of type syntax, at text[Start:End] (byte offsets):
@@ -58,15 +60,16 @@ func (p *midnightParser) typeStart() int {
 
 /* Where types go {{{ */
 
-// annotation parses `: T`, if there is one.
-func (p *midnightParser) annotation() {
+// annotation parses `: T`, or returns nil if there isn't one.
+func (p *midnightParser) annotation() TypeExpr {
 	if !p.is(":") {
-		return
+		return nil
 	}
 	span := TypeSpan{Start: p.typeStart()}
 	p.consume()
 	span.Type = p.typeExpr()
 	p.recordType(span)
+	return span.Type
 }
 
 // returnAnnotation parses `: T` after a function's parameters, if there is one.
@@ -78,6 +81,7 @@ func (p *midnightParser) returnAnnotation(isArrowFunction bool) {
 	span := TypeSpan{Start: p.typeStart()}
 	p.consume()
 	span.Type = p.returnType(!isArrowFunction)
+	p.fn.Return = span.Type
 	p.recordType(span)
 }
 
@@ -109,6 +113,7 @@ func (p *midnightParser) typeParams() {
 	}
 	span := TypeSpan{Start: p.typeStart()}
 	span.Params = p.typeParamList()
+	p.fn.TypeParams = span.Params
 	p.recordType(span)
 }
 
@@ -169,11 +174,15 @@ func (p *midnightParser) isAs() bool {
 	return isMidnightSyntax(next, "(") || isMidnightSyntax(next, "{")
 }
 
-func (p *midnightParser) cast() {
+// cast parses `as T` after expr.
+func (p *midnightParser) cast(expr ast.Expr) {
 	span := TypeSpan{Start: p.typeStart()}
 	p.consume() // as
 	span.Type = p.typeExpr()
 	p.recordType(span)
+	if p.info != nil {
+		p.info.Casts[expr] = span.Type
+	}
 }
 
 /* }}} */
@@ -295,22 +304,24 @@ var midnightBuiltinTypes = map[string]bool{
 
 // newTypeName parses the name of a type being declared.
 func (p *midnightParser) newTypeName() string {
-	line := p.cur.Line
+	line, start := p.cur.Line, p.typeStart()
 	name := p.typeWord()
 	if midnightBuiltinTypes[name] {
 		p.throw(line, "cannot declare type '%s', it's builtin", name)
 	}
+	p.recordTypeName(name, start, true)
 	return name
 }
 
 // namedType parses `Name`, `module.Name`, or `Name<T, U>`.
 func (p *midnightParser) namedType() TypeExpr {
-	line := p.cur.Line
+	line, start := p.cur.Line, p.typeStart()
 	t := &TypeName{Name: p.typeWord()}
 	for p.is(".") {
 		p.consume()
 		t.Name += "." + p.typeWord()
 	}
+	p.recordTypeName(t.Name, start, false)
 	if p.is("<") && p.cur.Line == p.prevLine() {
 		if midnightBuiltinTypes[t.Name] {
 			p.throw(line, "type '%s' doesn't take parameters", t.Name)
@@ -386,7 +397,9 @@ func (p *midnightParser) tableType() TypeExpr {
 			p.expect("]")
 		} else {
 			line := p.cur.Line
+			field.Start = p.typeStart()
 			field.Name = p.typeWord()
+			field.End = field.Start + len(field.Name)
 			if p.is("}") || p.is(",") {
 				p.throw(line, "field '%s' needs a type (a list is written `%s[]`)", field.Name, field.Name)
 			}

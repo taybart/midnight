@@ -11,12 +11,13 @@ import (
 	"github.com/taybart/midnight/ast"
 	"github.com/taybart/midnight/lint"
 	"github.com/taybart/midnight/parse"
+	"github.com/taybart/midnight/types"
 )
 
-// file is a parsed Midnight file (syms is empty, and chunk nil, for other
-// files). err is the syntax error, if any (syms are collected up to it).
+// file is a parsed Midnight file. For a Lua file, there's only src. err is the syntax error, if any (syms are collected up to it).
 type file struct {
 	path, text string
+	src        *types.Source
 	syms       *parse.Symbols
 	chunk      []ast.Stmt
 	err        error
@@ -24,6 +25,7 @@ type file struct {
 
 type cachedFile struct {
 	modTime time.Time
+	isOpen  bool // (parsed from the open document)
 	*file
 }
 
@@ -37,13 +39,18 @@ type span struct {
 // modification time). nil when it can't be read.
 func (s *Server) file(path string) *file {
 	if text, ok := s.docs[path]; ok {
-		return s.parse(path, text)
+		if c, ok := s.cache[path]; ok && c.isOpen && c.text == text {
+			return c.file
+		}
+		f := s.parse(path, text)
+		s.cache[path] = &cachedFile{isOpen: true, file: f}
+		return f
 	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil
 	}
-	if c, ok := s.cache[path]; ok && c.modTime.Equal(info.ModTime()) {
+	if c, ok := s.cache[path]; ok && !c.isOpen && c.modTime.Equal(info.ModTime()) {
 		return c.file
 	}
 	data, err := os.ReadFile(path)
@@ -60,11 +67,11 @@ func (s *Server) file(path string) *file {
 func (s *Server) parse(path, text string) *file {
 	f := &file{path: path, text: text, syms: &parse.Symbols{}}
 	if strings.HasSuffix(path, ".lua") {
+		f.src, _ = types.ParseLua(path, text)
 		return f
 	}
-	opts := s.opts
-	opts.Symbols = f.syms
-	f.chunk, f.err = parse.ParseMidnightWithOptions(strings.NewReader(text), path, opts)
+	f.src, f.chunk, f.err = types.Parse(path, text, s.opts)
+	f.syms = f.src.Symbols
 	return f
 }
 
@@ -91,6 +98,11 @@ func declIndex(syms *parse.Symbols, offset int) int {
 // definition returns where the name (or field) at offset is defined.
 func (s *Server) definition(f *file, offset int) []span {
 	dir := filepath.Dir(f.path)
+
+	// a field or type, when it's known where that is
+	if loc := s.typed(f).Definition(offset); loc != nil {
+		return []span{{path: loc.File.Path, text: loc.File.Text, start: loc.Start, end: loc.End}}
+	}
 
 	// `m.bar`, where `m = require('m')`
 	if field := f.syms.FieldAt(offset); field != nil {
@@ -207,7 +219,7 @@ func inlineRequire(text string, offset int) (mod, key string, ok bool) {
 
 // Module file patterns, like package.path w/ midnight's additions (see
 // loadlib.go): Midnight sources before (possibly generated) Lua.
-var modulePatterns = []string{"?.mn", "?.midnight", "?/init.mn", "?/init.midnight", "?.lua", "?/init.lua"}
+var modulePatterns = []string{"?.mn", "?.midnight", "?/init.mn", "?/init.midnight", "?.d.mn", "?.lua", "?/init.lua"}
 
 // resolveModule finds the file `require(mod)` loads from dir: relative to dir
 // and each parent up to the workspace root (or the filesystem root outside of
@@ -215,6 +227,23 @@ var modulePatterns = []string{"?.mn", "?.midnight", "?/init.mn", "?/init.midnigh
 // plugins).
 func (s *Server) resolveModule(mod, dir string) string {
 	rel := filepath.FromSlash(strings.ReplaceAll(mod, ".", "/"))
+	found := ""
+	s.eachModuleBase(dir, func(base string) bool {
+		for _, pattern := range modulePatterns {
+			path := filepath.Join(base, strings.ReplaceAll(pattern, "?", rel))
+			if info, err := os.Stat(path); err == nil && !info.IsDir() {
+				found = path
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// eachModuleBase calls fn with the directories modules required from dir are
+// looked for in, until it returns false.
+func (s *Server) eachModuleBase(dir string, fn func(base string) bool) {
 	for {
 		bases := []string{dir}
 		if src := projectSrc(dir); src != "" {
@@ -222,16 +251,13 @@ func (s *Server) resolveModule(mod, dir string) string {
 		}
 		bases = append(bases, filepath.Join(dir, "lua"))
 		for _, base := range bases {
-			for _, pattern := range modulePatterns {
-				path := filepath.Join(base, strings.ReplaceAll(pattern, "?", rel))
-				if info, err := os.Stat(path); err == nil && !info.IsDir() {
-					return path
-				}
+			if !fn(base) {
+				return
 			}
 		}
 		parent := filepath.Dir(dir)
 		if dir == s.root || parent == dir {
-			return ""
+			return
 		}
 		dir = parent
 	}
@@ -259,38 +285,68 @@ func projectSrc(dir string) string {
 // maxWorkspaceFiles caps the files searched for globals.
 const maxWorkspaceFiles = 5000
 
-// workspaceGlobal finds `global name` in the workspace's Midnight files (the
-// open documents first, then from the root). from is searched first.
+// workspaceGlobal finds `global name` in the workspace's Midnight files.
 func (s *Server) workspaceGlobal(name, from string) []span {
-	check := func(path string) []span {
-		if f := s.file(path); f != nil {
-			if d := f.syms.Global(name); d != nil {
-				return []span{f.declSpan(d)}
-			}
+	var found []span
+	s.eachWorkspaceFile(from, func(f *file) bool {
+		if d := f.syms.Global(name); d != nil {
+			found = []span{f.declSpan(d)}
 		}
-		return nil
+		return found == nil
+	})
+	return found
+}
+
+// eachWorkspaceFile calls fn with the Midnight file from, then the open
+// documents, then the others from the root, until it returns false.
+func (s *Server) eachWorkspaceFile(from string, fn func(*file) bool) {
+	check := func(path string) bool {
+		f := s.file(path)
+		return f == nil || fn(f)
 	}
-	if found := check(from); found != nil {
-		return found
+	if !check(from) {
+		return
 	}
 	for path := range s.docs {
-		if found := check(path); found != nil {
-			return found
+		if !check(path) {
+			return
 		}
 	}
 	if s.root == "" {
-		return nil
+		return
 	}
 
-	var found []span
-	count := 0
+	for _, path := range s.workspaceFiles() {
+		if !check(path) {
+			return
+		}
+	}
+}
+
+// workspaceList is the Midnight files in the workspace.
+type workspaceList struct {
+	root  string
+	paths []string
+	until time.Time // when to look again
+}
+
+// workspaceFiles lists the Midnight files in the workspace, except for what's in
+// hidden, dependency, and cache directories (a Rust `target` can have half a
+// million files). It looks again every few seconds, or less often if that takes
+// long.
+func (s *Server) workspaceFiles() []string {
+	if s.workspace.root == s.root && time.Now().Before(s.workspace.until) {
+		return s.workspace.paths
+	}
+	start := time.Now()
+	var paths []string
 	_ = filepath.WalkDir(s.root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
 		if d.IsDir() {
 			name := d.Name()
-			if path != s.root && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor") {
+			if path != s.root && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || isCacheDir(path)) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -298,15 +354,22 @@ func (s *Server) workspaceGlobal(name, from string) []span {
 		if !parse.IsMidnightPath(path) {
 			return nil
 		}
-		if count++; count > maxWorkspaceFiles {
+		if len(paths) == maxWorkspaceFiles {
 			return filepath.SkipAll
 		}
-		if found = check(path); found != nil {
-			return filepath.SkipAll
-		}
+		paths = append(paths, path)
 		return nil
 	})
-	return found
+	wait := max(3*time.Second, 100*time.Since(start))
+	s.workspace = workspaceList{root: s.root, paths: paths, until: time.Now().Add(wait)}
+	return paths
+}
+
+// isCacheDir checks for the file that marks a cache (https://bford.info/cachedir),
+// which cargo puts in `target`.
+func isCacheDir(path string) bool {
+	_, err := os.Stat(filepath.Join(path, "CACHEDIR.TAG"))
+	return err == nil
 }
 
 /* }}} */
