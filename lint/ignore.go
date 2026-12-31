@@ -22,19 +22,22 @@ var ignorePattern = regexp.MustCompile(`---\s*@diagnostic\s+(disable-next-line|d
 
 // What lua-language-server calls the rules.
 var luaRules = map[string][]string{
-	"need-check-nil":       {"nil"},
-	"param-type-mismatch":  {"type", "nil"},
-	"assign-type-mismatch": {"type", "nil"},
-	"return-type-mismatch": {"type", "nil"},
-	"cast-local-type":      {"type", "nil"},
-	"undefined-field":      {"unknown-field"},
-	"inject-field":         {"unknown-field"},
-	"missing-fields":       {"missing-field"},
-	"missing-parameter":    {"arguments"},
-	"redundant-parameter":  {"arguments"},
-	"lowercase-global":     {RuleSetGlobal},
-	"redefined-local":      {RuleRedefined, RuleShadow},
-	"unreachable-code":     {RuleUnreachable},
+	"need-check-nil":         {"nil"},
+	"param-type-mismatch":    {"type", "nil"},
+	"assign-type-mismatch":   {"type", "nil"},
+	"return-type-mismatch":   {"type", "nil"},
+	"cast-local-type":        {"type", "nil"},
+	"undefined-field":        {"unknown-field"},
+	"inject-field":           {"unknown-field"},
+	"missing-fields":         {"missing-field"},
+	"missing-parameter":      {"arguments"},
+	"redundant-parameter":    {"arguments"},
+	"missing-return":         {"return"},
+	"missing-return-value":   {"return"},
+	"redundant-return-value": {"return"},
+	"lowercase-global":       {RuleSetGlobal},
+	"redefined-local":        {RuleRedefined, RuleShadow},
+	"unreachable-code":       {RuleUnreachable},
 }
 
 // Ignores returns what the comments in text ignore.

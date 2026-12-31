@@ -82,6 +82,7 @@ func (p *midnightParser) returnAnnotation(isArrowFunction bool) {
 	p.consume()
 	span.Type = p.returnType(!isArrowFunction)
 	p.fn.Return = span.Type
+	p.fn.ReturnStart, p.fn.ReturnEnd = span.Start, p.tokens[p.index-1].End
 	p.recordType(span)
 }
 

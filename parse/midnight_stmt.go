@@ -51,6 +51,7 @@ var midnightAssignmentOperators = map[string]bool{
 // once (ex. `a[f()] += 1` only calls `f` once).
 func (p *midnightParser) operatorAssignment(id *midnightChain, value ast.Expr, op string, line int) []ast.Stmt {
 	if id.chainLen == 0 {
+		p.recordOperator(op, id.expr, value, true)
 		hoisted, value := p.hoistExpr(p.binop(op, line, id.expr, value))
 		return []ast.Stmt{p.hoistBlock(hoisted, midnightAssign(id.expr, value, line), line)}
 	}
@@ -73,6 +74,10 @@ func (p *midnightParser) operatorAssignment(id *midnightChain, value ast.Expr, o
 	}
 
 	current := midnightAttr(base, index, line)
+	if p.info != nil {
+		p.info.Spans[current] = p.info.Spans[id.expr]
+		p.recordOperator(op, current, value, true)
+	}
 	hoisted, value := p.hoistExpr(p.binop(op, line, current, value))
 	stmts = append(stmts, hoisted...)
 	return append(stmts, midnightAssign(midnightAttr(base, index, line), value, line))

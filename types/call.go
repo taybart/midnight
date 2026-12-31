@@ -75,6 +75,11 @@ func (f *File) funcReturns(e *ast.FunctionExpr, info *parse.FuncInfo) returns {
 		}
 		out.list = append(out.list, union(types...))
 	}
+	if len(info.Returns) == 0 && len(e.Stmts) > 0 {
+		if _, ok := f.flowOf().ends[e]; !ok { // (ex. it always calls `error`)
+			out.list = []Type{Never}
+		}
+	}
 	l.done, l.step = &out, f.world.currentStep()
 	return out
 }

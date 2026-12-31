@@ -1,6 +1,7 @@
 package types
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -36,7 +37,9 @@ const (
 	RuleType      = "type"          // a value of the wrong type
 	RuleField     = "unknown-field" // a field that doesn't exist
 	RuleMissing   = "missing-field"
-	RuleNil       = "nil" // a value that can be nil, where it has to be there
+	RuleNil       = "nil"        // a value that can be nil, where it has to be there
+	RuleReturn    = "return"     // how many values a function returns
+	RuleConvert   = "conversion" // arithmetic with a string
 )
 
 type checker struct {
@@ -93,7 +96,18 @@ func (f *File) Problems() []Problem {
 			}
 		}
 	}
-	slices.SortStableFunc(c.problems, func(a, b Problem) int { return a.Start - b.Start })
+	for fn, info := range f.info.Funcs {
+		c.returns(fn, info)
+	}
+	for i := range f.info.Operators {
+		c.operator(&f.info.Operators[i])
+	}
+	for _, pair := range f.info.Compares {
+		c.compare(pair[0], pair[1])
+	}
+	slices.SortStableFunc(c.problems, func(a, b Problem) int {
+		return cmp.Or(a.Start-b.Start, a.End-b.End, strings.Compare(a.Message, b.Message))
+	})
 	return slices.CompactFunc(c.problems, func(a, b Problem) bool {
 		return a.Start == b.Start && a.End == b.End && a.Message == b.Message
 	})

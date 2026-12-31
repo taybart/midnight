@@ -29,6 +29,9 @@ func (c *checker) value(e ast.Expr, want Type, what string) {
 		}
 	}
 	got := c.literalType(e)
+	if got == Type(Nil) && isPath(e) && c.info.Casts[e] == nil {
+		return // (`{ option = nil }`: its value is set somewhere else)
+	}
 	if !canBe(got, want, 0) {
 		c.at(e, RuleType, "%s should be %s, not %s", what, want, got)
 	} else if !c.nilIsFine && !acceptsNil(want) && c.canBeNil(e) {
@@ -36,14 +39,19 @@ func (c *checker) value(e ast.Expr, want Type, what string) {
 	}
 }
 
+func isPath(e ast.Expr) bool {
+	switch e.(type) {
+	case *ast.IdentExpr, *ast.AttrGetExpr:
+		return true
+	}
+	return false
+}
+
 // literalType is expr, but keeps which string or number a literal is.
 func (c *checker) literalType(e ast.Expr) Type {
 	if c.info.Casts[e] == nil {
-		switch e := e.(type) {
-		case *ast.StringExpr:
-			return &Literal{Value: e.Value, IsString: true}
-		case *ast.NumberExpr:
-			return &Literal{Value: e.Value}
+		if l := literalOf(e); l != nil {
+			return l
 		}
 	}
 	return c.expr(e)

@@ -20,6 +20,7 @@ type Library struct {
 	world   *World
 	files   map[string]*libraryFile // by path
 	globals map[string][]*libraryFile
+	defines map[string][]string // the globals each file defines, by path
 	types   map[string][]*libraryFile
 
 	names   []string // of globals, sorted
@@ -43,6 +44,7 @@ func NewLibrary(files []LibraryFile) *Library {
 		files:   map[string]*libraryFile{},
 		globals: map[string][]*libraryFile{},
 		types:   map[string][]*libraryFile{},
+		defines: map[string][]string{},
 		members: map[string]*Member{},
 		classes: map[string]*Table{},
 	}
@@ -59,6 +61,7 @@ func NewLibrary(files []LibraryFile) *Library {
 		globals, types := f.names()
 		for _, name := range globals {
 			l.globals[name] = append(l.globals[name], f)
+			l.defines[f.Path] = append(l.defines[f.Path], name)
 		}
 		for _, name := range types {
 			l.types[name] = append(l.types[name], f)

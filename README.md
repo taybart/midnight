@@ -396,8 +396,9 @@ and works out the types of what isn't annotated where it can (from values,
 assignments, returns, `require`, and the standard library).
 
 `midnight check` and the language server warn about what's certainly wrong: too
-many or too few arguments, values of the wrong type, and fields that don't exist
-or are missing. They're never errors when the code runs. A value that isn't known
+many or too few arguments, values of the wrong type, fields that don't exist or
+are missing, functions that don't return what they say, and operators on things
+that don't have them. They're never errors when the code runs. A value that isn't known
 is `any`, which is always fine, and so is one that could be right.
 
 To ignore a line, put `midnight-lint: ignore` in a comment, or
@@ -414,7 +415,14 @@ local class Animal { speak(): string { ... } }
 Animal.new():speak('hi')   -- 'speak' takes no arguments, but got 1
 find(1).title              -- 'find' can return nil here
 print(todo.titel)          -- no field 'titel' in Todo (did you mean 'title'?)
+print(todo + 1)            -- can't use '+' on Todo
+print('10' < 9)            -- can't compare '10' with 9
+function area(shape: Shape): number { if shape.w { return shape.w * shape.h } }
+                           -- this should return number, but it can end without a return
 ```
+
+Arithmetic on a string that's a number works in Lua, but it's converted every
+time. That's the `conversion` rule: use `tonumber()` once instead.
 
 ```midnight
 type Todo = { id: number, title: string, note: string? }

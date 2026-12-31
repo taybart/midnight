@@ -330,6 +330,7 @@ func (p *midnightParser) unopExpression() ast.Expr {
 	line := p.cur.Line
 	op := p.consume()
 	operand := p.expression(midnightUnopPrec + 1)
+	p.recordOperator(op, nil, operand, false)
 
 	switch op {
 	case "!":
@@ -370,6 +371,7 @@ func (p *midnightParser) expression(minPrec int) ast.Expr {
 			break
 		}
 
+		p.recordSpan(expr, start)
 		line := p.cur.Line
 		token := p.consume()
 
@@ -377,11 +379,13 @@ func (p *midnightParser) expression(minPrec int) ast.Expr {
 			p.throw(line, "unexpected token '~=', did you mean '!='?")
 		}
 
-		if op.rightAssoc {
-			expr = p.binop(token, line, expr, p.expression(op.prec))
-		} else {
-			expr = p.binop(token, line, expr, p.expression(op.prec+1))
+		prec := op.prec
+		if !op.rightAssoc {
+			prec++
 		}
+		rhs := p.expression(prec)
+		p.recordOperator(token, expr, rhs, false)
+		expr = p.binop(token, line, expr, rhs)
 	}
 
 	for minPrec <= midnightCatchPrec && p.isCatch() {

@@ -12,17 +12,25 @@ import (
 
 // narrowed returns t, the type of e, with what's known where e is.
 func (f *File) narrowed(e ast.Expr, t Type) Type {
-	return f.withFact(f.flowOf().facts[e], t, map[*fact]Type{})
+	n := narrowing{File: f, done: map[*fact]Type{}}
+	return n.withFact(f.flowOf().facts[e], t)
 }
 
-func (f *File) withFact(known *fact, t Type, done map[*fact]Type) Type {
+type narrowing struct {
+	*File
+	done map[*fact]Type
+	// Fields still have the value they were compared with.
+	isNow bool
+}
+
+func (f *narrowing) withFact(known *fact, t Type) Type {
 	if known == nil || t == Type(pending) {
 		return t
 	}
-	if t, ok := done[known]; ok {
+	if t, ok := f.done[known]; ok {
 		return t
 	}
-	done[known] = t
+	f.done[known] = t
 	out := t
 	switch known.kind {
 	case factQuiet:
@@ -32,9 +40,9 @@ func (f *File) withFact(known *fact, t Type, done map[*fact]Type) Type {
 			out = withoutNil(t)
 		}
 	case factEither:
-		out = union(f.withFact(known.prev, t, done), f.withFact(known.other, t, done))
+		out = union(f.withFact(known.prev, t), f.withFact(known.other, t))
 	default:
-		out = f.withFact(known.prev, t, done)
+		out = f.withFact(known.prev, t)
 		switch known.kind {
 		case factTruthy:
 			out = truthy(out)
@@ -55,6 +63,10 @@ func (f *File) withFact(known *fact, t Type, done map[*fact]Type) Type {
 			}
 		case factType:
 			out = ofLuaType(out, known.name)
+		case factValue, factNotValue:
+			if !known.isField || f.isNow {
+				out = ofValue(out, &Literal{Value: known.name, IsString: known.isString}, known.kind == factValue)
+			}
 		case factNotType:
 			out = filter(out, func(t Type) Type {
 				if luaType(t) == known.name {
@@ -64,7 +76,7 @@ func (f *File) withFact(known *fact, t Type, done map[*fact]Type) Type {
 			})
 		}
 	}
-	done[known] = out
+	f.done[known] = out
 	return out
 }
 
@@ -86,6 +98,38 @@ func ofLuaType(t Type, name string) Type {
 		}
 		return t
 	})
+}
+
+// ofValue returns the parts of t that `x == value` can be true for, or false when is
+// isn't set.
+func ofValue(t Type, value *Literal, is bool) Type {
+	return filter(t, func(t Type) Type {
+		l, ok := expand(t).(*Literal)
+		switch {
+		case ok && (*l == *value) != is:
+			return nil
+		case t == Type(Boolean) && value.base() == Type(Boolean):
+			if (value.Value == "true") == is {
+				return True
+			}
+			return False
+		}
+		return t
+	})
+}
+
+func literalOf(e ast.Expr) *Literal {
+	switch e := e.(type) {
+	case *ast.StringExpr:
+		return &Literal{Value: e.Value, IsString: true}
+	case *ast.NumberExpr:
+		return &Literal{Value: e.Value}
+	case *ast.TrueExpr:
+		return True
+	case *ast.FalseExpr:
+		return False
+	}
+	return nil
 }
 
 // luaType returns what `type(x)` is for a t, or "" when it could be a few.

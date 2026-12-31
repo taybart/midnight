@@ -20,8 +20,6 @@ type flowWalker struct {
 	flow
 	info *parse.Info
 	syms *parse.Symbols
-	// What the parser's own variables are.
-	aliases map[string]ast.Expr
 	// Declarations, by the expression they get.
 	decls map[ast.Expr]int
 	// Paths that a check of this one also says something about: `value` for `err`
@@ -33,8 +31,10 @@ type flowWalker struct {
 func (src *Source) flowOf() *flow {
 	src.flowOnce.Do(func() {
 		w := &flowWalker{
-			flow: flow{facts: map[ast.Expr]*fact{}}, info: src.Types.Info, syms: src.Symbols,
-			aliases: map[string]ast.Expr{}, decls: map[ast.Expr]int{}, related: map[string][]string{},
+			flow: flow{
+				facts: map[ast.Expr]*fact{}, ends: map[*ast.FunctionExpr]funcEnd{}, aliases: map[string]ast.Expr{},
+			},
+			info: src.Types.Info, syms: src.Symbols, decls: map[ast.Expr]int{}, related: map[string][]string{},
 		}
 		for i := range w.info.Decls {
 			w.relate(i)
@@ -186,10 +186,14 @@ func (w *flowWalker) stmt(stmt ast.Stmt, s *flowState) *flowState {
 		if isExit(stmt.Expr) {
 			return dead()
 		}
+		s.reachedIf(reach{e: stmt.Expr})
 	case *ast.DoBlockStmt:
 		return w.block(stmt.Stmts, s)
 	case *ast.IfStmt:
 		yes, no := w.cond(stmt.Condition, s)
+		if len(stmt.Else) == 0 {
+			w.missedBy(stmt.Condition, no)
+		}
 		return merge(w.block(stmt.Then, yes), w.block(stmt.Else, no))
 	case *ast.WhileStmt:
 		w.loop(stmt.Stmts, s)
@@ -203,7 +207,11 @@ func (w *flowWalker) stmt(stmt ast.Stmt, s *flowState) *flowState {
 	case *ast.RepeatStmt:
 		w.loop(stmt.Stmts, s)
 		after := s.clone()
-		w.cond(stmt.Condition, w.block(stmt.Stmts, s))
+		end := w.block(stmt.Stmts, s)
+		w.cond(stmt.Condition, end)
+		if end.isDead && !hasBreak(stmt.Stmts) {
+			return dead()
+		}
 		return after
 	case *ast.NumberForStmt:
 		w.exprs([]ast.Expr{stmt.Init, stmt.Limit}, s)
@@ -372,12 +380,15 @@ func (w *flowWalker) call(e *ast.FuncCallExpr, s *flowState) {
 // taken to still be true.
 func (w *flowWalker) function(e *ast.FunctionExpr, s *flowState) {
 	inside := s.clone()
-	inside.isDead = false
+	inside.isDead, inside.funcEnd = false, funcEnd{}
 	info := w.info.Funcs[e]
 	if info != nil && info.HasSelf {
 		inside.forget("self;")
 	}
-	w.block(e.Stmts, inside)
+	if end := w.block(e.Stmts, inside); !end.isDead {
+		end.isMaybe = end.isMaybe || end.isUnknown
+		w.ends[e] = end.funcEnd
+	}
 	for _, path := range w.assigned(e.Stmts) {
 		s.forget(path)
 		s.facts[path] = &fact{}
@@ -468,6 +479,15 @@ func (w *flowWalker) equal(a, b ast.Expr, yes, no *flowState) {
 		no.add(path, factNotNil)
 	case *ast.StringExpr, *ast.NumberExpr, *ast.TrueExpr, *ast.FalseExpr:
 		yes.add(path, factNotNil)
+		literal := literalOf(b)
+		for s, kind := range map[*flowState]factKind{yes: factValue, no: factNotValue} {
+			if prev := s.get(path); prev == nil || prev.kind != factQuiet {
+				s.facts[path] = &fact{
+					kind: kind, prev: prev, name: literal.Value, isString: literal.IsString,
+					isField: strings.ContainsAny(path, ".["),
+				}
+			}
+		}
 	default: // (what b is isn't followed)
 		yes.facts[path] = &fact{}
 	}

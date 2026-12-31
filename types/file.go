@@ -94,6 +94,16 @@ func (w *World) File(src *Source) *File {
 	if f, ok := w.files[src.Path]; ok {
 		return f
 	}
+	if w.Library != nil && w.Library.world == w {
+		// Files that add to the same global are loaded together, since what one adds can
+		// be in what another does.
+		for _, name := range w.Library.defines[src.Path] {
+			w.Library.global(name)
+		}
+		if f, ok := w.files[src.Path]; ok {
+			return f
+		}
+	}
 	w.building++
 	f := w.newFile(src)
 	for _, a := range f.info.Assigns {

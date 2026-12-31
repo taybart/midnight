@@ -191,6 +191,12 @@ func (f *File) infer(e ast.Expr) Type {
 		if e.Value == "_MODULE" {
 			return f.Exports()
 		}
+		if isTmp(e.Value) {
+			if alias := f.flowOf().aliases[e.Value]; alias != nil {
+				return f.expr(alias)
+			}
+			return Any
+		}
 		if m := f.world.std().globals[e.Value]; m != nil {
 			return m.Type()
 		}

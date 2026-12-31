@@ -38,7 +38,8 @@ type Info struct {
 	Spans map[ast.Expr][2]int
 	Calls []*ast.FuncCallExpr
 	// Values compared with `==` or `!=`, and match subjects with their patterns.
-	Compares [][2]ast.Expr
+	Compares  [][2]ast.Expr
+	Operators []OperatorInfo
 	// Names in types, and the names of the types declared.
 	TypeNames []TypeNameRef
 	// What the file returns.
@@ -70,6 +71,15 @@ type DeclInfo struct {
 	Item int
 }
 
+// OperatorInfo is `Lhs Op Rhs`, or `Op Rhs` when Lhs is nil, as it's written: `//` and
+// the bit operators are lowered to calls. `==` and `!=` are in Compares instead, and
+// `&&`, `||`, and `!` take anything.
+type OperatorInfo struct {
+	Op       string
+	Lhs, Rhs ast.Expr
+	IsAssign bool // `Lhs Op= Rhs`
+}
+
 // FuncInfo is a function's signature, and what it returns.
 type FuncInfo struct {
 	TypeParams []string
@@ -78,6 +88,9 @@ type FuncInfo struct {
 	VarargType TypeExpr
 	Return     TypeExpr
 	Returns    [][]ast.Expr
+	// Where the return type is (the `:` and the type), or the end of the function if
+	// it doesn't have one.
+	ReturnStart, ReturnEnd int
 	// It has a `self` that isn't in Params: a class's method, `function a:b() {}`,
 	// or a `=>` function.
 	HasSelf bool
@@ -295,6 +308,9 @@ func (p *midnightParser) recordAssign(target ast.Expr, values []ast.Expr, index 
 func (p *midnightParser) recordFunc(fn *ast.FunctionExpr) {
 	if p.info != nil {
 		p.info.Funcs[fn] = p.fn
+		if p.fn.ReturnEnd == 0 {
+			p.fn.ReturnStart, p.fn.ReturnEnd = p.tokenSpan(p.index - 1)
+		}
 	}
 }
 
@@ -326,6 +342,17 @@ func (p *midnightParser) recordCompare(a, b ast.Expr) {
 	if p.info != nil {
 		p.info.Compares = append(p.info.Compares, [2]ast.Expr{a, b})
 	}
+}
+
+func (p *midnightParser) recordOperator(op string, lhs, rhs ast.Expr, isAssign bool) {
+	if p.info == nil {
+		return
+	}
+	switch op {
+	case "==", "!=", "&&", "||", "!":
+		return
+	}
+	p.info.Operators = append(p.info.Operators, OperatorInfo{Op: op, Lhs: lhs, Rhs: rhs, IsAssign: isAssign})
 }
 
 func (p *midnightParser) recordMember(m MemberInfo, tok int) {
