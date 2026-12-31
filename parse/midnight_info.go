@@ -34,7 +34,9 @@ type Info struct {
 	// Assignments, including `function a.b() {}`.
 	Assigns []AssignInfo
 	Fields  []FieldRef
-	Calls   []*ast.FuncCallExpr
+	// Where expressions are (byte offsets): arguments, values, ...
+	Spans map[ast.Expr][2]int
+	Calls []*ast.FuncCallExpr
 	// Values compared with `==` or `!=`, and match subjects with their patterns.
 	Compares [][2]ast.Expr
 	// Names in types, and the names of the types declared.
@@ -79,6 +81,8 @@ type FuncInfo struct {
 	// It has a `self` that isn't in Params: a class's method, `function a:b() {}`,
 	// or a `=>` function.
 	HasSelf bool
+	// It can be called in other ways too (`---@overload`).
+	HasOverloads bool
 }
 
 type ParamInfo struct {
@@ -166,6 +170,7 @@ func NewInfo() *Info {
 		Classes: map[ast.Expr]*ClassInfo{},
 		Selfs:   map[ast.Expr]*SelfInfo{},
 		Supers:  map[ast.Expr]*ClassInfo{},
+		Spans:   map[ast.Expr][2]int{},
 	}
 }
 
@@ -306,6 +311,14 @@ func (p *midnightParser) recordReturn(exprs []ast.Expr) {
 func (p *midnightParser) recordCall(call *ast.FuncCallExpr) {
 	if p.info != nil {
 		p.info.Calls = append(p.info.Calls, call)
+	}
+}
+
+// recordSpan records that expr is the tokens from first to the last one parsed.
+func (p *midnightParser) recordSpan(expr ast.Expr, first int) {
+	if p.info != nil {
+		start, _ := p.tokenSpan(first)
+		p.info.Spans[expr] = [2]int{start, p.tokens[p.index-1].End}
 	}
 }
 

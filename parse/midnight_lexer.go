@@ -494,8 +494,8 @@ func (lx *midnightLexer) escapeSequence(buf *bytes.Buffer) {
 
 func (lx *midnightLexer) singleQuoteString() {
 	defer lx.end(lx.begin(HlString))
-	lx.emit(midnightSingleQuote, "'", lx.line)
 	lx.pos++
+	lx.emit(midnightSingleQuote, "'", lx.line)
 
 	var content bytes.Buffer
 	for lx.peek(0) != '\'' {
@@ -521,8 +521,8 @@ func (lx *midnightLexer) singleQuoteString() {
 
 func (lx *midnightLexer) doubleQuoteString() {
 	defer lx.end(lx.begin(HlString))
-	lx.emit(midnightDoubleQuote, "\"", lx.line)
 	lx.pos++
+	lx.emit(midnightDoubleQuote, "\"", lx.line)
 
 	var content bytes.Buffer
 	contentLine := lx.line
@@ -628,8 +628,8 @@ func (lx *midnightLexer) blockString() {
 	}
 
 	flush()
-	lx.emit(midnightBlockString, closeQuote, lx.line)
 	lx.pos += len(closeQuote)
+	lx.emit(midnightBlockString, closeQuote, lx.line)
 }
 
 func (lx *midnightLexer) interpolation() {

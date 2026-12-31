@@ -48,10 +48,8 @@ type Server struct {
 	shutdown bool
 }
 
-// Serve runs a server on in / out (normally stdin / stdout), logging to log,
-// until the client says `exit` or in closes.
-func Serve(in io.Reader, out, log io.Writer) error {
-	s := &Server{
+func newServer(out, log io.Writer) *Server {
+	return &Server{
 		out:           out,
 		log:           log,
 		encoding:      encodingUTF16,
@@ -62,6 +60,12 @@ func Serve(in io.Reader, out, log io.Writer) error {
 		luarcs:        map[string]luarcGlobals{},
 		libs:          map[string]*loadedLibrary{},
 	}
+}
+
+// Serve runs a server on in / out (normally stdin / stdout), logging to log,
+// until the client says `exit` or in closes.
+func Serve(in io.Reader, out, log io.Writer) error {
+	s := newServer(out, log)
 	r := bufio.NewReader(in)
 	for {
 		msg, err := readMessage(r)
@@ -122,7 +126,7 @@ func (s *Server) handle(msg *message) {
 		s.reply(msg.ID, map[string]any{
 			"capabilities": map[string]any{
 				"positionEncoding":           s.encoding,
-				"textDocumentSync":           map[string]any{"openClose": true, "change": 1}, // full
+				"textDocumentSync":           map[string]any{"openClose": true, "change": 1, "save": true}, // (1: the whole text)
 				"definitionProvider":         true,
 				"documentFormattingProvider": true,
 				"referencesProvider":         true,
@@ -155,6 +159,17 @@ func (s *Server) handle(msg *message) {
 			path := uriToPath(p.TextDocument.URI)
 			s.docs[path] = p.ContentChanges[len(p.ContentChanges)-1].Text
 			s.docChanged(path)
+		}
+	case "textDocument/didSave":
+		// (what the other documents use could have changed)
+		var p didCloseParams
+		if s.params(msg, &p) {
+			saved := uriToPath(p.TextDocument.URI)
+			for path := range s.docs {
+				if path != saved {
+					s.docChanged(path)
+				}
+			}
 		}
 	case "textDocument/didClose":
 		var p didCloseParams

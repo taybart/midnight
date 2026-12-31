@@ -47,8 +47,9 @@ type TypeField struct {
 
 // TypeFunction is `(a: A, ...: B) -> R`.
 type TypeFunction struct {
-	Params []TypeParam
-	Return TypeExpr
+	TypeParams []string // (only in `---@` comments)
+	Params     []TypeParam
+	Return     TypeExpr
 }
 
 // TypeParam is a parameter of a TypeFunction (Name is "" when it isn't named),

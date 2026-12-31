@@ -102,7 +102,7 @@ func (t *Table) index() (key, value Type) {
 		keys, values = append(keys, t.Key), append(values, t.Value)
 	}
 	for i, item := range t.items {
-		if i == 30 { // (enough to tell)
+		if i == 30 && !t.isChecked() { // (enough to tell)
 			break
 		}
 		if item.key == nil {
@@ -145,6 +145,8 @@ func (t *Table) valueFor(key Type) Type {
 	return value
 }
 
+func (t *Table) isChecked() bool { return t.world != nil && t.world.Check }
+
 // indexOf returns the types of all keys and values of a table, including its
 // fields (any if it isn't one).
 func indexOf(t Type) (key, value Type) {
@@ -164,7 +166,7 @@ func indexOf(t Type) (key, value Type) {
 		keys, values = append(keys, key), append(values, value)
 	}
 	for i, m := range table.Fields {
-		if i == 30 {
+		if i == 30 && !table.isChecked() {
 			break
 		}
 		values = append(values, m.Type())
@@ -178,7 +180,8 @@ func indexOf(t Type) (key, value Type) {
 func (w *World) addMember(t Type, m *Member) {
 	for _, part := range partsOf(t) {
 		if n, ok := part.(*Named); ok {
-			if table, ok := expand(n).(*Table); ok && table.isClass {
+			// (not a copy, with its type parameters replaced)
+			if table, ok := n.file.typeOf(n.span).(*Table); ok && table.isClass {
 				part = table
 			}
 		}
@@ -214,8 +217,15 @@ func (w *World) addMember(t Type, m *Member) {
 // tables made there.
 func (w *World) addItem(t Type, item tableItem) {
 	for _, part := range partsOf(t) {
-		if table, ok := part.(*Table); ok && table.inferred && table.world == w {
-			table.items = append(table.items, item)
+		switch part := part.(type) {
+		case *Table:
+			if part.inferred && part.world == w {
+				part.items = append(part.items, item)
+			}
+		case *ClassTable: // (`Animal[name] = x`)
+			part.Class.isOpen = part.Class.isOpen || part.Class.world == w
+		case *Instance:
+			part.Class.isOpen = part.Class.isOpen || part.Class.world == w
 		}
 	}
 }

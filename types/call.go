@@ -19,13 +19,13 @@ func (f *File) function(e *ast.FunctionExpr) Type {
 	if info == nil {
 		return Any
 	}
-	fn := &Func{TypeParams: info.TypeParams, HasSelf: info.HasSelf}
+	fn := &Func{TypeParams: info.TypeParams, HasSelf: info.HasSelf, HasOverloads: info.HasOverloads}
 	for i, p := range info.Params {
 		name := p.Name
 		if name == "" {
 			name = "{}"
 		}
-		fn.Params = append(fn.Params, Param{Name: name, Type: f.param(info, i), HasDefault: p.Default != nil})
+		fn.Params = append(fn.Params, Param{Name: name, Type: f.param(info, i), HasDefault: p.Default != nil, IsInferred: p.Type == nil})
 	}
 	if info.VarargType != nil {
 		fn.Vararg = f.convert(info.VarargType)

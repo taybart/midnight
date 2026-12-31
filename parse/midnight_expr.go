@@ -342,6 +342,7 @@ func (p *midnightParser) expression(minPrec int) ast.Expr {
 	if p.cur.Type == midnightEOF {
 		p.throwEOF("unexpected eof (expected expression)")
 	}
+	start := p.index
 
 	var expr ast.Expr
 	switch {
@@ -382,6 +383,7 @@ func (p *midnightParser) expression(minPrec int) ast.Expr {
 		expr = p.catchExpression(expr)
 	}
 
+	p.recordSpan(expr, start)
 	return expr
 }
 

@@ -45,13 +45,14 @@ func (f *File) convert(t parse.TypeExpr) Type {
 			}
 			m := &Member{Name: field.Name, File: f, Start: field.Start, End: field.End}
 			m.value = f.lazy(func() Type { return f.convert(field.Type) })
+			m.value.isDeclared = true
 			fn, ok := field.Type.(*parse.TypeFunction)
 			m.IsMethod = ok && len(fn.Params) > 0 && fn.Params[0].Name == "self"
 			table.Fields = append(table.Fields, m)
 		}
 		return table
 	case *parse.TypeFunction:
-		fn := &Func{}
+		fn := &Func{TypeParams: t.TypeParams}
 		for _, p := range t.Params {
 			if p.IsVararg {
 				fn.Vararg = f.convert(p.Type)

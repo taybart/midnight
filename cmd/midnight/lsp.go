@@ -9,7 +9,7 @@ import (
 
 const lspUsage = `Usage: midnight lsp
 Runs the language server on stdin / stdout (started by an editor). Supports
-diagnostics ('midnight lint'), formatting ('midnight fmt'), go to definition
+diagnostics ('midnight check'), formatting ('midnight fmt'), go to definition
 (in a file, through require('...'), and to 'global's in the workspace),
 references, document highlights, completion, and hover.
 

@@ -19,6 +19,8 @@ type commentType struct {
 	offset int
 	// Called with each name of a type.
 	onName func(name string, start, end int)
+	// Called with the type parameters of a function, `fun<T>(...)`.
+	onVars func(names []string)
 	// What `self` is, or "".
 	self string
 }
@@ -131,6 +133,8 @@ func (p *commentType) operand(inList bool) parse.TypeExpr {
 			p.i++
 			t = &parse.TypeOptional{Type: t}
 			continue
+		case strings.HasPrefix(rest, "..."):
+			p.i += 3
 		}
 		break
 	}
@@ -302,7 +306,9 @@ func optionalType(t parse.TypeExpr) parse.TypeExpr {
 // function parses what's after `fun`.
 func (p *commentType) function(inList bool) parse.TypeExpr {
 	fn := &parse.TypeFunction{}
-	p.typeParams()
+	if fn.TypeParams = p.typeParams(); fn.TypeParams != nil && p.onVars != nil {
+		p.onVars(fn.TypeParams)
+	}
 	p.accept("(")
 	for !p.accept(")") {
 		param := parse.TypeParam{Type: anyType}
@@ -375,6 +381,7 @@ func (p *commentType) typeParams() (names []string) {
 			break
 		}
 		names = append(names, name)
+		p.accept("...") // (`V...` is any number of types)
 		if p.accept(":") {
 			p.typ(true)
 		}

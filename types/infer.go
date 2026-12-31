@@ -19,13 +19,18 @@ func (f *File) declType(i int) Type {
 		if d.Type != nil {
 			return t
 		}
-		return withAssigned(t, f.assigned[i])
+		return f.world.withAssigned(t, f.assigned[i])
 	}
 	t := f.declValue(d)
 	if d.Key != "" {
-		return f.field(t, d.Key)
+		t = f.field(t, d.Key)
+	} else {
+		t = f.item(t, d.Item)
 	}
-	return f.item(t, d.Item)
+	if f.world.Check {
+		return f.world.withAssigned(t, f.assigned[i])
+	}
+	return t
 }
 
 // declValue returns the type of a declaration's value (for a destructure, all
@@ -93,7 +98,7 @@ func (f *File) param(fn *parse.FuncInfo, i int) Type {
 			}
 		}
 	}
-	if p.Default != nil {
+	if p.Default != nil && !f.world.Check { // (a call can pass something else)
 		if t := f.expr(p.Default); t != Type(Nil) {
 			return t
 		}

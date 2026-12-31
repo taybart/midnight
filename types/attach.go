@@ -60,7 +60,7 @@ func (a *annotator) index() {
 
 // attach gives what's on line the types in the comments above it.
 func (a *annotator) attach(b *block, line int) {
-	isFunc := len(b.params)+len(b.returns)+len(b.generics) > 0
+	isFunc := len(b.params)+len(b.returns)+len(b.generics) > 0 || b.calls != nil && b.class == nil
 	if !isFunc && b.types == nil && b.class == nil && b.enum == nil {
 		return
 	}
@@ -161,6 +161,7 @@ func (a *annotator) funcOn(line int, params []parse.TypeParam) *ast.FunctionExpr
 }
 
 func (a *annotator) signature(fn *parse.FuncInfo, b *block) {
+	fn.HasOverloads = b.calls != nil
 	for _, param := range b.params {
 		if param.IsVararg {
 			if fn.VarargType == nil {

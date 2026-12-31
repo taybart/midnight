@@ -368,7 +368,11 @@ func (s *Server) workspaceFiles() []string {
 // isCacheDir checks for the file that marks a cache (https://bford.info/cachedir),
 // which cargo puts in `target`.
 func isCacheDir(path string) bool {
-	_, err := os.Stat(filepath.Join(path, "CACHEDIR.TAG"))
+	return exists(filepath.Join(path, "CACHEDIR.TAG"))
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
 	return err == nil
 }
 

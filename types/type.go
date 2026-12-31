@@ -7,7 +7,12 @@
 // refers to itself, costs nothing until it's looked at.
 package types
 
-import "github.com/taybart/midnight/parse"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/taybart/midnight/parse"
+)
 
 // Type is what's known about a value. String returns it as Midnight source,
 // more or less: long tables are shortened.
@@ -72,13 +77,17 @@ type Func struct {
 	Vararg     Type // or nil
 	// The function has a `self` that isn't in Params (ex. a class's method).
 	HasSelf bool
-	rets    func() returns
+	// It can be called in other ways too.
+	HasOverloads bool
+	rets         func() returns
 }
 
 type Param struct {
 	Name       string
 	Type       Type
 	HasDefault bool
+	// Not annotated: Type is a guess, from a default or how it's used.
+	IsInferred bool
 }
 
 // returns is what a function returns: list, then any number of rest (when it
@@ -138,6 +147,8 @@ type Class struct {
 	Members []*Member
 	parent  func() Type
 	world   *World
+	// It can have members that aren't known.
+	isOpen bool
 }
 
 type (
@@ -163,15 +174,15 @@ type Member struct {
 func (m *Member) Type() Type { return m.value.get() }
 
 // withAssigned adds the types a variable is assigned to t, when it starts as nil.
-func withAssigned(t Type, assigned []func() Type) Type {
-	if t != Nil || len(assigned) == 0 {
+func (w *World) withAssigned(t Type, assigned []func() Type) Type {
+	if t != Nil && !w.Check || len(assigned) == 0 {
 		return t
 	}
-	types := []Type{}
+	types := []Type{t}
 	for _, value := range assigned {
 		types = append(types, value())
 	}
-	return union(append(types, Nil)...)
+	return union(types...)
 }
 
 // lazy is a type that's worked out the first time it's needed.
@@ -180,9 +191,11 @@ type lazy struct {
 	eval  func() Type
 	// Values assigned to it later, which count if it starts as nil.
 	assigned []func() Type
-	done     Type
-	step     int // the World's when it was done
-	busy     bool
+	// It's declared, so what's assigned to it doesn't change what it is.
+	isDeclared bool
+	done       Type
+	step       int // the World's when it was done
+	busy       bool
 }
 
 func (l *lazy) get() Type {
@@ -193,7 +206,10 @@ func (l *lazy) get() Type {
 		return pending
 	}
 	l.busy = true
-	t := withAssigned(l.eval(), l.assigned)
+	t := l.eval()
+	if !l.isDeclared || t == Type(Nil) {
+		t = l.world.withAssigned(t, l.assigned)
+	}
 	l.busy = false
 	l.done, l.step = t, l.world.currentStep()
 	return t
@@ -238,7 +254,11 @@ func union(types ...Type) Type {
 			hasNil = true
 			continue
 		}
-		if name := t.String(); !has[name] {
+		name := t.String()
+		if table, ok := t.(*Table); ok && table.isChecked() && strings.Contains(name, "...") {
+			name = fmt.Sprintf("%p", table) // (shortened, so it can look like others)
+		}
+		if !has[name] {
 			has[name] = true
 			out = append(out, t)
 		}

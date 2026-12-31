@@ -29,6 +29,8 @@ func mainAux() int {
 			return cleanCommand(os.Args[2:])
 		case "lint":
 			return lintCommand(os.Args[2:])
+		case "check":
+			return checkCommand(os.Args[2:])
 		case "fmt":
 			return fmtCommand(os.Args[2:])
 		case "convert":
@@ -58,6 +60,7 @@ func mainAux() int {
        midnight compile [options] [paths]  (see 'midnight compile -h')
        midnight clean [paths]              (see 'midnight clean -h')
        midnight lint [options] [paths]     (see 'midnight lint -h')
+       midnight check [options] [paths]    (see 'midnight check -h')
        midnight fmt [options] [paths]      (see 'midnight fmt -h')
        midnight convert [options] paths    (see 'midnight convert -h')
        midnight lsp                        language server, on stdio

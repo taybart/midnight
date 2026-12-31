@@ -105,7 +105,7 @@ func commentTag(comment string) (tag string, at int, ok bool) {
 	tag = strings.TrimLeft(rest, " \t")
 	if after, isOption := strings.CutPrefix(tag, "|"); isOption {
 		// (`--- |vim.split()|` is a link)
-		if rest != tag && !strings.HasPrefix(after, " ") {
+		if rest != tag && !strings.HasPrefix(after, " ") && !strings.HasPrefix(after, "'") && !strings.HasPrefix(after, "\"") {
 			return "", 0, false
 		}
 	} else if !strings.HasPrefix(tag, "@") {
@@ -115,7 +115,9 @@ func commentTag(comment string) (tag string, at int, ok bool) {
 }
 
 func (a *annotator) tag(b *block, tag string, offset int) {
-	p := &commentType{s: tag, offset: offset, onName: func(name string, start, end int) {
+	p := &commentType{s: tag, offset: offset, onVars: func(names []string) {
+		a.src.Types.Spans = append(a.src.Types.Spans, parse.TypeSpan{Params: names})
+	}, onName: func(name string, start, end int) {
 		a.typeName(name, offset+start, offset+end, false)
 	}}
 	if b.class != nil {

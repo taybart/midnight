@@ -23,6 +23,9 @@ type World struct {
 	Type func(name, from string) *Source
 	// What the program running the files gives them, or nil.
 	Library *Library
+	// For Check: types have to be certain, so a variable that's assigned different
+	// things is all of them, instead of what it starts as.
+	Check bool
 
 	files map[string]*File
 	// The number of files being set up, and of fields added while doing it (see
@@ -38,6 +41,8 @@ type Source struct {
 	// The types declared in comments, which other files can use without
 	// requiring this one.
 	CommentTypes []string
+	// It has a syntax error, so what's after it is missing.
+	IsBroken bool
 }
 
 // Parse parses a file as far as it can: Source has what's before the first
@@ -50,6 +55,7 @@ func Parse(path, text string, opts parse.MidnightOptions) (*Source, []ast.Stmt, 
 		src.Types.Info = parse.NewInfo()
 	}
 	annotate(src)
+	src.IsBroken = err != nil
 	return src, chunk, err
 }
 
@@ -198,6 +204,13 @@ func (f *File) assignField(a parse.AssignInfo) {
 	if strings.Contains(key.Value, parse.CursorMarker) {
 		return
 	}
+	if ref, ok := f.info.Refs[attr.Object]; ok && f.Symbols.Refs[ref].Decl >= 0 {
+		// (what a function adds to an argument isn't always there)
+		if d := f.info.Decls[f.Symbols.Refs[ref].Decl]; d.Kind == parse.DeclParam {
+			added := value
+			value = func() Type { return union(Any, added()) }
+		}
+	}
 	m := &Member{Name: key.Value, value: f.lazy(value)}
 	if a.Index < len(a.Values) {
 		m.IsMethod = f.hasSelf(a.Values[a.Index])
@@ -238,7 +251,7 @@ func (f *File) declMember(i int) *Member {
 }
 
 func (f *File) newClass(info *parse.ClassInfo) *Class {
-	c := &Class{Name: info.Name, world: f.world}
+	c := &Class{Name: info.Name, world: f.world, isOpen: f.IsBroken}
 	if info.Parent != nil {
 		c.parent = func() Type { return f.expr(info.Parent) }
 	}
@@ -260,6 +273,7 @@ func (f *File) newClass(info *parse.ClassInfo) *Class {
 			}
 			return t
 		})
+		member.value.isDeclared = m.Type != nil
 		hasNew = hasNew || m.Name == "new"
 		if m.Name == "new" {
 			member.IsStatic = true

@@ -13,8 +13,8 @@ import (
 	"github.com/taybart/midnight/parse"
 )
 
-// Diagnostics are `midnight lint`'s (including syntax errors), published when
-// a document opens or changes.
+// Diagnostics are `midnight check`'s (syntax errors, lint, and types), published
+// when a document opens or changes.
 //
 // The globals a document may use come from the client: initializationOptions
 // `globals`, plus, per document, the `midnight` section of
@@ -136,6 +136,11 @@ func (s *Server) diagnostics(f *file) []diagnostic {
 		}
 		diags = append(diags, diagnostic{
 			Range: s.lineRange(f.text, d.Line), Severity: 2, Code: d.Rule, Source: "midnight", Message: d.Message,
+		})
+	}
+	for _, p := range s.typeProblems(f) {
+		diags = append(diags, diagnostic{
+			Range: toRange(f.text, p.Start, p.End, s.encoding), Severity: 2, Code: p.Rule, Source: "midnight", Message: p.Message,
 		})
 	}
 	return diags
