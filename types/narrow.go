@@ -67,6 +67,15 @@ func (f *narrowing) withFact(known *fact, t Type) Type {
 			if !known.isField || f.isNow {
 				out = ofValue(out, &Literal{Value: known.name, IsString: known.isString}, known.kind == factValue)
 			}
+		case factField:
+			if len(partsOf(out)) > 1 {
+				out = filter(out, func(t Type) Type {
+					if f.fieldCanBe(t, known.name, known.field) {
+						return t
+					}
+					return nil
+				})
+			}
 		case factNotType:
 			out = filter(out, func(t Type) Type {
 				if luaType(t) == known.name {
@@ -78,6 +87,22 @@ func (f *narrowing) withFact(known *fact, t Type) Type {
 	}
 	f.done[known] = out
 	return out
+}
+
+// fieldCanBe reports whether field can be true for t's field called name.
+func (f *narrowing) fieldCanBe(t Type, name string, field *fact) bool {
+	table, ok := expand(t).(*Table)
+	if !ok || table.inferred {
+		return true
+	}
+	of := Type(Nil)
+	if m := Find(table, name); m != nil {
+		of = m.Type()
+	} else if table.parent != nil || table.isClass || table.Value != nil {
+		return true
+	}
+	n := narrowing{File: f.File, done: map[*fact]Type{}, isNow: true}
+	return n.withFact(field, of) != Type(Never)
 }
 
 func hasNil(t Type) bool { return slices.Contains(partsOf(t), Type(Nil)) }

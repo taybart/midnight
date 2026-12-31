@@ -88,6 +88,10 @@ type Param struct {
 	HasDefault bool
 	// Not annotated: Type is a guess, from a default or how it's used.
 	IsInferred bool
+	// For `{ a, b = 1 }`: the names in it that have a default, and when it isn't
+	// annotated, a table with all of them.
+	defaults map[string]bool
+	names    *Table
 }
 
 // returns is what a function returns: list, then any number of rest (when it

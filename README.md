@@ -421,6 +421,29 @@ function area(shape: Shape): number { if shape.w { return shape.w * shape.h } }
                            -- this should return number, but it can end without a return
 ```
 
+A check of a field says which type of a union it is, and a `match` on one of a few
+values has to have all of them, or a `_ =>`:
+
+```midnight
+type Result = { ok: true, value: number } | { ok: false, error: string }
+match result.ok {
+  true => { print(result.value) }     -- (there's no result.error here)
+  false => { print(result.error) }
+}
+
+type Theme = 'dark' | 'light' | 'auto'
+match theme { 'dark' => { ... } 'light' => { ... } }   -- this match is missing 'auto' (or a '_ =>')
+```
+
+Components are checked by the type of their props, and those are completed. Without a
+type, it's the names they destructure:
+
+```midnight
+local Button = ({ label, kind = 'plain' }: { label: string, kind: 'primary' | 'plain' }) -> <button class={kind}>{label}</button>
+<Button lable="hi"/>        -- <Button> has no prop 'lable' (did you mean 'label'?)
+<Button kind="primary"/>    -- <Button> is missing 'label' (string)
+```
+
 Arithmetic on a string that's a number works in Lua, but it's converted every
 time. That's the `conversion` rule: use `tonumber()` once instead.
 

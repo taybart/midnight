@@ -490,8 +490,13 @@ func (p *midnightParser) markupTag(name string, line int) ast.Expr {
 		parts := strings.Split(name, ".")
 		p.ref(parts[0], p.index-1, len(parts[0]))
 		expr := p.resolve(parts[0], line)
+		p.recordName(expr, parts[0])
+		offset := len(parts[0]) + 1
 		for _, key := range parts[1:] {
-			expr = midnightAttr(expr, midnightString(key, line), line)
+			object := expr
+			expr = midnightAttr(object, midnightString(key, line), line)
+			p.recordTagField(expr, object, key, offset)
+			offset += len(key) + 1
 		}
 		return expr
 	}
@@ -499,7 +504,9 @@ func (p *midnightParser) markupTag(name string, line int) ast.Expr {
 		return midnightString(name, line)
 	}
 	p.ref(name, p.index-1, 0)
-	return p.resolve(name, line)
+	expr := p.resolve(name, line)
+	p.recordName(expr, name)
+	return expr
 }
 
 func (p *midnightParser) markupElement() ast.Expr {
@@ -514,8 +521,15 @@ func (p *midnightParser) markupElement() ast.Expr {
 	}
 
 	name := p.consume()
-	tag, props := p.markupTag(name, line), p.markupAttributes(line)
-	if _, isString := tag.(*ast.StringExpr); !isString {
+	tag := p.markupTag(name, line)
+	_, isString := tag.(*ast.StringExpr)
+	var element *ElementInfo
+	if p.info != nil && !isString {
+		element = &ElementInfo{Tag: tag, Name: name, Props: midnightLine(&ast.TableExpr{}, line)}
+		element.Start, element.End = p.tokenSpan(p.index - 1)
+	}
+	props := p.markupAttributes(line, element)
+	if !isString {
 		if _, isNil := props.(*ast.NilExpr); isNil {
 			// components always get props, so an undefined one (`<Foo/>`
 			// w/ no Foo) isn't h(nil, nil), which is a fragment: the
@@ -531,6 +545,10 @@ func (p *midnightParser) markupElement() ast.Expr {
 		p.expectMarkup(">")
 		args = append(args, p.markupChildren(name, line)...)
 	}
+	if element != nil {
+		element.HasChildren = len(args) > 2
+		p.info.Elements = append(p.info.Elements, *element)
+	}
 
 	return markupCall(p.markupFactory(line), args, line)
 }
@@ -544,8 +562,9 @@ func markupCall(factory ast.Expr, args []ast.Expr, line int) ast.Expr {
 
 // markupAttributes parses an opening tag's attributes into the props
 // expression: nil when there are none, a table constructor, or (when there
-// are spreads) a function call that merges them in order.
-func (p *midnightParser) markupAttributes(line int) ast.Expr {
+// are spreads) a function call that merges them in order. element is what to
+// record them in, or nil.
+func (p *midnightParser) markupAttributes(line int, element *ElementInfo) ast.Expr {
 	type attribute struct {
 		field  *ast.Field
 		spread ast.Expr
@@ -563,12 +582,16 @@ func (p *midnightParser) markupAttributes(line int) ast.Expr {
 			p.expectMarkup("}")
 			attrs = append(attrs, attribute{spread: spread})
 			hasSpread = true
+			if element != nil {
+				element.HasSpread = true
+			}
 			continue
 		}
 
 		if p.cur.Type != midnightMarkupName {
 			p.throw(attrLine, "unexpected token '%s' in markup element", p.cur.Value)
 		}
+		nameIndex := p.index
 		key := midnightString(p.consume(), attrLine)
 
 		var value ast.Expr = midnightLine(&ast.TrueExpr{}, attrLine)
@@ -576,7 +599,9 @@ func (p *midnightParser) markupAttributes(line int) ast.Expr {
 			p.consume()
 			switch {
 			case p.cur.Type == midnightSingleQuote || p.cur.Type == midnightDoubleQuote:
+				start := p.index
 				value = p.stringExpr()
+				p.recordSpan(value, start)
 			case p.isMarkup("{"):
 				p.consume()
 				if p.isMarkup("}") {
@@ -587,7 +612,19 @@ func (p *midnightParser) markupAttributes(line int) ast.Expr {
 			}
 		}
 
-		attrs = append(attrs, attribute{field: &ast.Field{Key: key, Value: value}})
+		field := &ast.Field{Key: key, Value: value}
+		if element != nil {
+			if _, ok := p.info.Spans[value]; !ok {
+				start, end := p.tokenSpan(nameIndex)
+				p.info.Spans[value] = [2]int{start, end}
+			}
+			element.Props.Fields = append(element.Props.Fields, field)
+			p.recordFieldAt(value, element.Props, key.Value, nameIndex)
+			if isCursor(key.Value) {
+				p.info.Cursor = &Cursor{Kind: CursorProp, Table: element.Props}
+			}
+		}
+		attrs = append(attrs, attribute{field: field})
 	}
 
 	if len(attrs) == 0 {

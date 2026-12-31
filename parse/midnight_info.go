@@ -6,6 +6,7 @@
 package parse
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/taybart/midnight/ast"
@@ -40,6 +41,8 @@ type Info struct {
 	// Values compared with `==` or `!=`, and match subjects with their patterns.
 	Compares  [][2]ast.Expr
 	Operators []OperatorInfo
+	Matches   []MatchInfo   // `match` statements
+	Elements  []ElementInfo // components used in markup
 	// Names in types, and the names of the types declared.
 	TypeNames []TypeNameRef
 	// What the file returns.
@@ -69,6 +72,8 @@ type DeclInfo struct {
 	// item Item (from 1). Type is then the type of the whole pattern.
 	Key  string
 	Item int
+	// The name in the destructure has a default.
+	HasDefault bool
 }
 
 // OperatorInfo is `Lhs Op Rhs`, or `Op Rhs` when Lhs is nil, as it's written: `//` and
@@ -78,6 +83,24 @@ type OperatorInfo struct {
 	Op       string
 	Lhs, Rhs ast.Expr
 	IsAssign bool // `Lhs Op= Rhs`
+}
+
+// MatchInfo is a `match` statement.
+type MatchInfo struct {
+	Subject ast.Expr
+	// Those of arms without an `if`.
+	Patterns    []ast.Expr
+	HasFallback bool // `_ =>`
+}
+
+// ElementInfo is a component in markup: `<Tag a={b}/>`.
+type ElementInfo struct {
+	Tag        ast.Expr
+	Name       string
+	Start, End int // of the name
+	// Its attributes. The value of one without `=` is `true`.
+	Props                  *ast.TableExpr
+	HasSpread, HasChildren bool
 }
 
 // FuncInfo is a function's signature, and what it returns.
@@ -156,6 +179,7 @@ const (
 	CursorField                    // after `Object.`
 	CursorMethod                   // after `Object:`
 	CursorType                     // in a type (after `Module.`, if it's set)
+	CursorProp                     // an attribute of the component whose props are Table
 )
 
 // Cursor is what's at the CursorMarker.
@@ -220,6 +244,7 @@ func (p *midnightParser) recordDecl(d infoDecl, info DeclInfo) {
 			} else {
 				info.Item = n + 1
 			}
+			info.HasDefault = slices.Contains(d.destructure.defaults, i-d.first)
 		}
 		p.info.Decls[i] = info
 	}
@@ -353,6 +378,20 @@ func (p *midnightParser) recordOperator(op string, lhs, rhs ast.Expr, isAssign b
 		return
 	}
 	p.info.Operators = append(p.info.Operators, OperatorInfo{Op: op, Lhs: lhs, Rhs: rhs, IsAssign: isAssign})
+}
+
+// recordTagField records expr, `object.name` in a component's tag, which is the last
+// token. name is at offset in it.
+func (p *midnightParser) recordTagField(expr, object ast.Expr, name string, offset int) {
+	if p.info == nil {
+		return
+	}
+	start, _ := p.tokenSpan(p.index - 1)
+	start += offset
+	p.info.Fields = append(p.info.Fields, FieldRef{Expr: expr, Object: object, Name: name, Start: start, End: start + len(name)})
+	if isCursor(name) {
+		p.info.Cursor = &Cursor{Kind: CursorField, Object: object}
+	}
 }
 
 func (p *midnightParser) recordMember(m MemberInfo, tok int) {

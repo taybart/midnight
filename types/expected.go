@@ -46,6 +46,14 @@ func (f *File) setExpected() {
 			f.expect(arg, func() Type { return f.expectedArg(call, i) })
 		}
 	}
+	for _, element := range f.info.Elements {
+		f.expect(element.Props, func() Type {
+			if p := f.props(element.Tag); p != nil {
+				return p.Type
+			}
+			return Any
+		})
+	}
 	for _, c := range f.info.Compares {
 		f.expect(c[0], func() Type { return f.expr(c[1]) })
 		f.expect(c[1], func() Type { return f.expr(c[0]) })

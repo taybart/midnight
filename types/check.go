@@ -39,6 +39,7 @@ const (
 	RuleMissing   = "missing-field"
 	RuleNil       = "nil"        // a value that can be nil, where it has to be there
 	RuleReturn    = "return"     // how many values a function returns
+	RuleMatch     = "match"      // a `match` without all the values there can be
 	RuleConvert   = "conversion" // arithmetic with a string
 )
 
@@ -49,6 +50,8 @@ type checker struct {
 	targets map[ast.Expr]bool
 	// The value being checked is for a parameter with a default.
 	nilIsFine bool
+	// The fields a table being checked can be without, see Param.
+	defaults map[string]bool
 }
 
 // Problems checks a file. Its World has to have Check set.
@@ -102,6 +105,12 @@ func (f *File) Problems() []Problem {
 	for i := range f.info.Operators {
 		c.operator(&f.info.Operators[i])
 	}
+	for i := range f.info.Matches {
+		c.match(&f.info.Matches[i])
+	}
+	for i := range f.info.Elements {
+		c.element(&f.info.Elements[i])
+	}
 	for _, pair := range f.info.Compares {
 		c.compare(pair[0], pair[1])
 	}
@@ -142,12 +151,14 @@ func isAny(t Type) bool {
 
 // called returns the only function a call can be of, or nil.
 func (c *checker) called(call *ast.FuncCallExpr) *Func {
-	var t Type
 	if call.Receiver != nil {
-		t = c.field(c.expr(call.Receiver), call.Method)
-	} else {
-		t = c.expr(call.Func)
+		return onlyFunc(c.field(c.expr(call.Receiver), call.Method))
 	}
+	return onlyFunc(c.expr(call.Func))
+}
+
+// onlyFunc returns the function that t is, or nil when it could be something else.
+func onlyFunc(t Type) *Func {
 	var fn *Func
 	for _, part := range partsOf(withoutNil(t)) {
 		f, ok := expand(part).(*Func)
@@ -237,9 +248,11 @@ func (c *checker) call(call *ast.FuncCallExpr) {
 		if vars != nil {
 			t = bind(t, vars)
 		}
-		c.nilIsFine = at < len(fn.Params) && fn.Params[at].HasDefault
+		if at < len(fn.Params) {
+			c.nilIsFine, c.defaults = fn.Params[at].HasDefault, fn.Params[at].defaults
+		}
 		c.value(arg, t, what)
-		c.nilIsFine = false
+		c.nilIsFine, c.defaults = false, nil
 	}
 }
 

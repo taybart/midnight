@@ -163,6 +163,10 @@ func (w *flowWalker) stmt(stmt ast.Stmt, s *flowState) *flowState {
 		w.exprs(stmt.Rhs, s)
 		for _, target := range stmt.Lhs {
 			if attr, ok := target.(*ast.AttrGetExpr); ok {
+				// (`x.kind = 'b'` is fine where x.kind was 'a')
+				if object := w.path(attr.Object); object != "" && s.facts[object].hasField() {
+					s.facts[object] = &fact{}
+				}
 				w.attr(attr, s)
 			}
 		}
@@ -436,6 +440,8 @@ func (w *flowWalker) cond(e ast.Expr, s *flowState) (yes, no *flowState) {
 	if path := w.path(e); path != "" {
 		yes.add(path, factTruthy)
 		no.add(path, factFalsy)
+		w.onField(e, yes, &fact{kind: factTruthy})
+		w.onField(e, no, &fact{kind: factFalsy})
 		w.checked(path, yes, no)
 	} else if call, ok := e.(*ast.FuncCallExpr); ok { // (`if is_valid(x)`)
 		for _, arg := range call.Args {
@@ -458,11 +464,49 @@ func (w *flowWalker) quiet(paths []string, states ...*flowState) {
 	}
 }
 
+// onField adds what's known about e, `object.name`, to what object is: which types of a
+// union have a field like that.
+func (w *flowWalker) onField(e ast.Expr, s *flowState, field *fact) {
+	attr, ok := w.unaliased(e).(*ast.AttrGetExpr)
+	if !ok {
+		return
+	}
+	key, ok := attr.Key.(*ast.StringExpr)
+	path := w.path(attr.Object)
+	if !ok || path == "" {
+		return
+	}
+	if prev := s.get(path); prev == nil || prev.kind != factQuiet {
+		s.facts[path] = &fact{kind: factField, prev: prev, name: key.Value, field: field}
+	}
+}
+
+// unaliased returns what a variable of the parser is, or e.
+func (w *flowWalker) unaliased(e ast.Expr) ast.Expr {
+	for range 5 {
+		name, ok := e.(*ast.IdentExpr)
+		if !ok || w.aliases[name.Value] == nil {
+			break
+		}
+		e = w.aliases[name.Value]
+	}
+	return e
+}
+
+// typeArg returns x in `type(x)`, or nil.
+func typeArg(e ast.Expr) ast.Expr {
+	if call, ok := e.(*ast.FuncCallExpr); ok && isGlobalCall(call, "type") && len(call.Args) == 1 {
+		return call.Args[0]
+	}
+	return nil
+}
+
 // equal is after `a == b`.
 func (w *flowWalker) equal(a, b ast.Expr, yes, no *flowState) {
-	if call, ok := a.(*ast.FuncCallExpr); ok && isGlobalCall(call, "type") && len(call.Args) == 1 {
+	a = w.unaliased(a)
+	if x := typeArg(a); x != nil {
 		name, ok := b.(*ast.StringExpr)
-		if path := w.path(call.Args[0]); path != "" && ok {
+		if path := w.path(x); path != "" && ok {
 			yes.facts[path] = &fact{kind: factType, prev: yes.get(path), name: name.Value}
 			no.facts[path] = &fact{kind: factNotType, prev: no.get(path), name: name.Value}
 			w.checked(path, yes, no)
@@ -477,10 +521,13 @@ func (w *flowWalker) equal(a, b ast.Expr, yes, no *flowState) {
 	case *ast.NilExpr:
 		yes.add(path, factNil)
 		no.add(path, factNotNil)
+		w.onField(a, yes, &fact{kind: factNil})
+		w.onField(a, no, &fact{kind: factNotNil})
 	case *ast.StringExpr, *ast.NumberExpr, *ast.TrueExpr, *ast.FalseExpr:
 		yes.add(path, factNotNil)
 		literal := literalOf(b)
 		for s, kind := range map[*flowState]factKind{yes: factValue, no: factNotValue} {
+			w.onField(a, s, &fact{kind: kind, name: literal.Value, isString: literal.IsString})
 			if prev := s.get(path); prev == nil || prev.kind != factQuiet {
 				s.facts[path] = &fact{
 					kind: kind, prev: prev, name: literal.Value, isString: literal.IsString,

@@ -211,6 +211,7 @@ func (p *midnightParser) matchStatement() ast.Stmt {
 	subjectName := p.newTmpName()
 	subject := midnightIdent(subjectName, line)
 	header := p.headerExpression()
+	match := MatchInfo{Subject: header}
 	stmts, value := p.hoistExpr(header)
 	stmts = append(stmts, midnightLocal([]string{subjectName}, []ast.Expr{value}, line))
 
@@ -228,7 +229,8 @@ func (p *midnightParser) matchStatement() ast.Stmt {
 		}
 
 		armLine := p.cur.Line
-		condition := p.matchArmCondition(subject, header)
+		condition, patterns := p.matchArmCondition(subject, header)
+		match.Patterns = append(match.Patterns, patterns...)
 		var hoisted []ast.Stmt
 		if condition != nil {
 			hoisted, condition = p.hoistExpr(condition)
@@ -252,6 +254,9 @@ func (p *midnightParser) matchStatement() ast.Stmt {
 		last = arm
 	}
 	p.expect("}")
+	if match.HasFallback = hasFallback; p.info != nil {
+		p.info.Matches = append(p.info.Matches, match)
+	}
 
 	switch {
 	case root != nil:
@@ -268,14 +273,14 @@ func (p *midnightParser) matchStatement() ast.Stmt {
 
 // matchArmCondition parses `pattern {'|' pattern} ['if' guard] '=>'`, returning
 // nil for a catch all arm (`_ =>`). subject is the local with the value matched.
-func (p *midnightParser) matchArmCondition(subject, value ast.Expr) ast.Expr {
+// patterns are its patterns, or nil when it has a guard.
+func (p *midnightParser) matchArmCondition(subject, value ast.Expr) (condition ast.Expr, patterns []ast.Expr) {
 	line := p.cur.Line
 
 	oldArmArrowIndex := p.armArrowIndex
 	p.armArrowIndex = p.findArmArrow()
 	defer func() { p.armArrowIndex = oldArmArrowIndex }()
 
-	var condition ast.Expr
 	if p.is("_") && p.cur.Type == midnightWord {
 		p.consume()
 	} else {
@@ -283,6 +288,7 @@ func (p *midnightParser) matchArmCondition(subject, value ast.Expr) ast.Expr {
 			// Patterns stop before `|` (bitwise or), so `|` separates them.
 			rhs := p.expression(midnightBinops["|"].prec + 1)
 			p.recordCompare(value, rhs)
+			patterns = append(patterns, rhs)
 			pattern := midnightLine(&ast.RelationalOpExpr{Operator: "==", Lhs: subject, Rhs: rhs}, line)
 			if condition == nil {
 				condition = pattern
@@ -296,6 +302,7 @@ func (p *midnightParser) matchArmCondition(subject, value ast.Expr) ast.Expr {
 	}
 
 	if p.branch("if") {
+		patterns = nil
 		guard := p.expression(1)
 		if condition == nil {
 			condition = guard
@@ -305,7 +312,7 @@ func (p *midnightParser) matchArmCondition(subject, value ast.Expr) ast.Expr {
 	}
 
 	p.expect("=>")
-	return condition
+	return condition, patterns
 }
 
 // findArmArrow finds the `=>` ending the current match arm's patterns (outside

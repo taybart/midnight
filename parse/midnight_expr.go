@@ -43,6 +43,7 @@ func (p *midnightParser) arrayDestructure(scope string) *midnightDestructure {
 		d.stmts = append(d.stmts, midnightAssign(target, midnightAttr(midnightIdent(d.tmpName, line), key, line), line))
 
 		if p.branch("=") {
+			d.defaults = append(d.defaults, len(d.names)-1)
 			d.stmts = append(d.stmts, p.defaultValue(target, p.expression(1), line))
 		}
 	})
@@ -69,6 +70,7 @@ func (p *midnightParser) mapDestructure(scope string) *midnightDestructure {
 		d.stmts = append(d.stmts, midnightAssign(target, midnightAttr(midnightIdent(d.tmpName, line), midnightString(key, line), line), line))
 
 		if p.branch("=") {
+			d.defaults = append(d.defaults, len(d.names)-1)
 			d.stmts = append(d.stmts, p.defaultValue(target, p.expression(1), line))
 		}
 	})

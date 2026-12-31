@@ -59,6 +59,8 @@ func (c *checker) literalType(e ast.Expr) Type {
 
 // table checks a table constructor.
 func (c *checker) table(e *ast.TableExpr, want Type, what string) {
+	defaults := c.defaults
+	c.defaults = nil
 	var table *Table
 	for _, part := range partsOf(want) {
 		switch t := expand(part).(type) {
@@ -119,7 +121,7 @@ func (c *checker) table(e *ast.TableExpr, want Type, what string) {
 		return
 	}
 	for _, m := range Members(table) {
-		if !has[m.Name] && !acceptsNil(m.Type()) {
+		if !has[m.Name] && !defaults[m.Name] && !acceptsNil(m.Type()) {
 			c.at(e, RuleMissing, "missing field '%s' (%s) of %s", m.Name, m.Type(), withoutNil(want))
 			return
 		}

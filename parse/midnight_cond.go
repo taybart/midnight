@@ -192,7 +192,7 @@ func (p *midnightParser) matchExpression() ast.Expr {
 		}
 
 		armLine := p.cur.Line
-		condition := p.matchArmCondition(subject, cond.subject)
+		condition, _ := p.matchArmCondition(subject, cond.subject)
 		value := p.condValue()
 		p.branch(",")
 

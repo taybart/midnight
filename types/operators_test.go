@@ -41,7 +41,7 @@ func TestReturnAndOperatorProblems(t *testing.T) {
 		{"every type", "function g(x: number | string): number { if type(x) == 'number' { return x } elseif type(x) == 'string' { return 1 } }", ""},
 		{"every case", "function g(): number { match t.kind { 'a' => { return 1 } 'b' => { return 2 } } }", ""},
 		{"every boolean", "function g(b: boolean): number { match b { true => { return 1 } false => { return 0 } } }", ""},
-		{"a missing case", "function g(k: 'a' | 'b'): number { match k { 'a' => { return 1 } } }", ret + "number"},
+		{"a missing case", "function g(k: 'a' | 'b'): number { match k { 'a' => { return 1 } } }", ret + "number; match k"},
 		{"too few", "local f = (): (number, string) -> 1", "return 1"},
 		{"too many", "local f = (): number -> (1, 2)", "return 2"},
 		{"optional second", "local f = (): (number, string?) -> 1", ""},

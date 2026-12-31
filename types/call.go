@@ -25,7 +25,11 @@ func (f *File) function(e *ast.FunctionExpr) Type {
 		if name == "" {
 			name = "{}"
 		}
-		fn.Params = append(fn.Params, Param{Name: name, Type: f.param(info, i), HasDefault: p.Default != nil, IsInferred: p.Type == nil})
+		param := Param{Name: name, Type: f.param(info, i), HasDefault: p.Default != nil, IsInferred: p.Type == nil}
+		if p.Name == "" {
+			f.destructured(&param, info, i)
+		}
+		fn.Params = append(fn.Params, param)
 	}
 	if info.VarargType != nil {
 		fn.Vararg = f.convert(info.VarargType)

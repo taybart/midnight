@@ -41,6 +41,7 @@ type Item struct {
 var cursorEnds = []string{
 	"", "()", " {}", ")", " }", " })",
 	"'", "')", "' }", "' })", "' {}", "\"", "\")", "\" }", "\" })", "\" {}",
+	"/>", "'/>", "\"/>", "}/>", "/>)", "'/>)", "\"/>)",
 }
 
 // ParseAt parses a file for completing at offset, by putting a name there. If
@@ -102,6 +103,8 @@ func (f *File) Complete() []Item {
 			}
 		}
 		return items
+	case parse.CursorProp:
+		return f.completeProp(c.Table)
 	case parse.CursorType:
 		return f.completeType(c.Module)
 	}

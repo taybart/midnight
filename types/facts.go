@@ -21,6 +21,7 @@ const (
 	factNotType                  //
 	factValue                    // it's the literal `name`
 	factNotValue                 //
+	factField                    // what's known about its field `name` is field
 	factAssigned                 // it's values[index]
 	factEither                   // prev or other
 )
@@ -29,6 +30,7 @@ const (
 type fact struct {
 	kind        factKind
 	prev, other *fact
+	field       *fact
 	name        string
 	// For factValue and factNotValue: the literal is a string, and it's about a field,
 	// which any call could change.
@@ -104,11 +106,17 @@ func (s *flowState) get(path string) *fact {
 // forget drops what's known about a path that's changed, and what's in it. (Each
 // name in a path ends with `;`, so one is never part of another.)
 func (s *flowState) forget(path string) {
-	for p := range s.facts {
+	for p, f := range s.facts {
 		if strings.Contains(p, path) {
 			delete(s.facts, p)
+		} else if strings.HasPrefix(path, p) && f.hasField() {
+			s.facts[p] = &fact{}
 		}
 	}
+}
+
+func (f *fact) hasField() bool {
+	return f != nil && (f.kind == factField || f.prev.hasField() || f.other.hasField())
 }
 
 func merge(a, b *flowState) *flowState {
@@ -160,8 +168,14 @@ func (w *flowWalker) missedBy(condition ast.Expr, s *flowState) {
 			if known := s.get(path); known != nil {
 				s.reachedIf(reach{e, known})
 			}
-		} else if name, ok := e.(*ast.IdentExpr); ok && w.aliases[name.Value] != nil { // (`match f() {`)
-			s.isMaybe = true
+		} else if name, ok := e.(*ast.IdentExpr); ok && w.aliases[name.Value] != nil {
+			if x := typeArg(w.aliases[name.Value]); x != nil && w.path(x) != "" { // (`match type(x) {`)
+				if known := s.get(w.path(x)); known != nil {
+					s.reachedIf(reach{x, known})
+				}
+			} else { // (`match f() {`)
+				s.isMaybe = true
+			}
 		}
 		_, isFunc := e.(*ast.FunctionExpr)
 		return !isFunc

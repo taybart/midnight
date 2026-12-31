@@ -156,6 +156,8 @@ type midnightDestructure struct {
 	// destructure, the key of each.
 	tokens []int
 	keys   []string
+	// The indexes of the names with a default.
+	defaults []int
 }
 
 // declareAll declares the destructure's names.
