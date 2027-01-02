@@ -90,7 +90,14 @@ type markupRenderer struct {
 	// html that isn't in a lua buffer yet. Renders nest (ex. a component in an
 	// element), each one's is what's after its start.
 	b []byte
+	// how deep what's being rendered is, in all of the renders (see nest)
+	depth int
 }
+
+// A browser stops at 512, and lua code at its call stack. This only has to stop
+// something that contains itself before Go's stack overflows, which ends the
+// process.
+const maxMarkupDepth = 10000
 
 // markupRender is one call of render_children or plain_element.
 type markupRender struct {
@@ -98,6 +105,7 @@ type markupRender struct {
 	L     *LState
 	buf   *LTable
 	start int // in b
+	outer int // depth when it started
 	path  string
 	steps []string // from path to the children being rendered
 }
@@ -110,14 +118,14 @@ func markupRendererNew(L *LState) int {
 		renderTo: L.CheckFunction(4), functionAttr: L.CheckFunction(5),
 	}
 	L.Push(L.NewFunction(func(L *LState) int {
-		m := markupRender{markupRenderer: r, L: L, buf: L.CheckTable(1), path: L.CheckString(4), start: len(r.b)}
+		m := markupRender{markupRenderer: r, L: L, buf: L.CheckTable(1), path: L.CheckString(4), start: len(r.b), outer: r.depth}
 		defer m.done()
 		m.children(L.CheckTable(2), LVAsBool(L.Get(3)))
 		m.flush()
 		return 0
 	}))
 	L.Push(L.NewFunction(func(L *LState) int {
-		m := markupRender{markupRenderer: r, L: L, buf: L.CheckTable(1), path: L.CheckString(3), start: len(r.b)}
+		m := markupRender{markupRenderer: r, L: L, buf: L.CheckTable(1), path: L.CheckString(3), start: len(r.b), outer: r.depth}
 		defer m.done()
 		mark, _ := L.Get(4).(LString)
 		done := m.element(L.CheckTable(2), "", string(mark))
@@ -138,13 +146,25 @@ func (m *markupRender) flush() {
 // done drops what wasn't flushed (if there was an error).
 func (m *markupRender) done() {
 	m.b = m.b[:m.start]
+	m.depth = m.outer
 }
 
+// nest goes a level deeper, unnest comes back (done does after an error).
+func (m *markupRender) nest() {
+	if m.depth++; m.depth > maxMarkupDepth {
+		m.L.RaiseError("markup: nested more than %d deep, does something contain itself?", maxMarkupDepth)
+	}
+}
+
+func (m *markupRender) unnest() { m.depth-- }
+
 func (m *markupRender) children(list *LTable, rawText bool) {
+	m.nest()
 	n := list.Len()
 	for i := 1; i <= n; i++ {
 		m.child(list.RawGetInt(i), i, rawText)
 	}
+	m.unnest()
 }
 
 // child renders the `i`th child of a list.
@@ -160,6 +180,7 @@ func (m *markupRender) child(child LValue, i int, rawText bool) {
 		m.b = append(m.b, child.String()...)
 	case LBool, *LNilType:
 	case *LFunction: // lazy child
+		m.nest()
 		m.L.Push(child)
 		m.L.Call(0, 1)
 		result := m.L.Get(-1)
@@ -170,6 +191,7 @@ func (m *markupRender) child(child LValue, i int, rawText bool) {
 		} else {
 			m.child(result, i, rawText)
 		}
+		m.unnest()
 	case *LTable:
 		switch child.Metatable {
 		case LNil: // a list
@@ -351,6 +373,7 @@ func (m *markupRender) class(parts []string, v LValue) []string {
 		if v.Metatable != LNil {
 			return parts
 		}
+		m.nest()
 		for i := 1; v.RawGetInt(i) != LNil; i++ {
 			parts = m.class(parts, v.RawGetInt(i))
 		}
@@ -359,6 +382,7 @@ func (m *markupRender) class(parts []string, v LValue) []string {
 				parts = append(parts, f.key)
 			}
 		}
+		m.unnest()
 	}
 	return parts
 }

@@ -275,3 +275,88 @@ func BenchmarkCall(b *testing.B) {
 		})
 	}
 }
+
+type treeNode struct {
+	Name string     `json:"name"`
+	Kids []treeNode `json:"kids"`
+}
+
+// A table that contains itself is an error, not a stack overflow (which would
+// end the process).
+func TestFuncsCycles(t *testing.T) {
+	fns := map[string]any{
+		"any":  func(v any) bool { return v != nil },
+		"dict": func(m map[string]any) int { return len(m) },
+		"tree": func(n treeNode) string {
+			out := n.Name
+			for _, k := range n.Kids {
+				out += " " + k.Name
+			}
+			return out
+		},
+		"item": func(i *Item) string { return i.Name },
+	}
+	for _, tt := range []struct{ code, want string }{
+		{`local t = {}; t.t = t; any(t)`, "any: arg 1: the table contains itself"},
+		{`local t = {}; t.list = { { t } }; any(t)`, "the table contains itself"},
+		{`local t = {}; t.t = t; dict(t)`, "the table contains itself"},
+		{`local t = {}; t.kids = { t }; tree(t)`, "the table contains itself"},
+		{`local a, b = {}, {}; a.next, b.next = b, a; item(a)`, "the table contains itself"},
+	} {
+		if _, err := run(t, fns, tt.code); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: got %v, want %q", tt.code, err, tt.want)
+		}
+	}
+
+	// the same table twice isn't a cycle, and fields the type doesn't have
+	// aren't looked at
+	out, err := run(t, fns, `
+		local s = { name = "s" }
+		local root = { name = "root", kids = { s, s } }
+		s.parent = root
+		return tree(root), any({ s = { 1 }, t = { 1 } })
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(out, ","); got != "root s s,true" {
+		t.Errorf("got %q", got)
+	}
+}
+
+type familyNode struct {
+	Name   string
+	Parent *familyNode
+	Kids   []*familyNode
+}
+
+// The same for what Go functions return.
+func TestFuncsResultCycles(t *testing.T) {
+	self := map[string]any{}
+	self["self"] = []any{self}
+	fns := map[string]any{
+		"parent": func() *familyNode {
+			root := &familyNode{Name: "root"}
+			root.Kids = []*familyNode{{Name: "kid", Parent: root}}
+			return root
+		},
+		"dict": func() map[string]any { return self },
+		"any":  func() any { return self },
+		"long": func() *Item { // a list, not a cycle
+			var i *Item
+			for range 2000 {
+				i = &Item{Next: i}
+			}
+			return i
+		},
+	}
+	for _, name := range []string{"parent", "dict", "any"} {
+		if _, err := run(t, fns, name+"()"); err == nil || !strings.Contains(err.Error(), "does it contain itself?") {
+			t.Errorf("%s: got %.300v", name, err)
+		}
+	}
+	out, err := run(t, fns, `local n, i = 0, long(); while i do n, i = n + 1, i.next end; return n`)
+	if err != nil || out[0] != "2000" {
+		t.Errorf("long: got %v, %v", out, err)
+	}
+}

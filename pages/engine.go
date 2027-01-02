@@ -352,7 +352,7 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request) (renderedPage, 
 			if err != nil {
 				return renderedPage{}, fmt.Errorf("props: %w", err)
 			}
-			if props, err = toLuaValue(l, p); err != nil {
+			if props, err = toLuaValue(l, p, 0); err != nil {
 				return renderedPage{}, fmt.Errorf("props: %w", err)
 			}
 		}

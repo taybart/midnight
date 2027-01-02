@@ -13,6 +13,31 @@ import (
 	lua "github.com/taybart/midnight"
 )
 
+// HasCycle is true if v is a table that contains itself, at any depth.
+func HasCycle(v lua.LValue) bool {
+	t, ok := v.(*lua.LTable)
+	return ok && hasCycle(t, make(map[*lua.LTable]bool))
+}
+
+// parents are the tables t is in
+func hasCycle(t *lua.LTable, parents map[*lua.LTable]bool) bool {
+	if parents[t] {
+		return true
+	}
+	parents[t] = true
+	defer delete(parents, t)
+	cycle := false
+	t.ForEach(func(_, v lua.LValue) {
+		if child, ok := v.(*lua.LTable); ok && !cycle {
+			cycle = hasCycle(child, parents)
+		}
+	})
+	return cycle
+}
+
+// ToGo copies a lua value to a Go one. A table that contains itself overflows
+// the stack, which ends the process (Go can't recover from it), so check
+// values from scripts with HasCycle first.
 func ToGo(value lua.LValue) any {
 	switch v := value.(type) {
 	case lua.LString:
@@ -55,6 +80,7 @@ func tableToGo(table *lua.LTable) any {
 	return TableToMap(table)
 }
 
+// TableToMap is ToGo for a table with any keys, as strings.
 func TableToMap(table *lua.LTable) map[string]any {
 	result := make(map[string]any)
 

@@ -231,6 +231,8 @@ local ok, err = pcall(todos.add, title) -- Go errors are lua errors
   is an error.
 - Bad args are lua errors that say where: `app.todos.save: arg 1[2].name:
   expected string, got number`.
+- A table that contains itself, or a result that does (ex. a struct with a
+  pointer to its parent, leave it out with `json:"-"`), is a lua error too.
 - Methods work (`store.List`), so do closures.
 
 The function's signature is checked when the handler is built: an

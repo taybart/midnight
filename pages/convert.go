@@ -36,10 +36,28 @@ import (
 // non-string map keys, interfaces with methods) aren't supported.
 
 // toGo converts a lua value to t (the type it was built for).
-type toGo func(l *lua.LState, v lua.LValue) (reflect.Value, error)
+type toGo func(in parents, v lua.LValue) (reflect.Value, error)
+
+// parents are the tables that are being converted to a recursive type, to stop
+// at one that contains itself. Nil until there is one.
+type parents map[parent]bool
+
+type parent struct {
+	conv *toGo // a table can be in itself as another type, that ends
+	tbl  *lua.LTable
+}
+
+var errCycle = &convError{msg: "the table contains itself"}
 
 // toLua converts a Go value of the type it was built for.
-type toLua func(l *lua.LState, v reflect.Value) (lua.LValue, error)
+// depth is how many recursive types (or anys) v is in.
+type toLua func(l *lua.LState, v reflect.Value, depth int) (lua.LValue, error)
+
+// Go values that contain themselves (ex. by a pointer to their parent) would
+// overflow the stack, which ends the process.
+const maxDepth = 10000
+
+var errDepth = &convError{msg: fmt.Sprintf("nested more than %d deep, does it contain itself?", maxDepth)}
 
 // convError is a conversion error, with the path to where it failed (ex.
 // "[2].name"), built on the way back up (so it's only built on failure).
@@ -57,6 +75,9 @@ func (e *convError) Error() string {
 
 // at prefixes err's path with a segment (ex. "[2]" or ".name").
 func at(segment string, err error) error {
+	if err == errDepth { // (its path would be huge)
+		return err
+	}
 	if ce, ok := err.(*convError); ok {
 		return &convError{path: segment + ce.path, msg: ce.msg}
 	}
@@ -97,7 +118,22 @@ func goConverterLocked(t reflect.Type) (toGo, error) {
 		return c.(toGo), nil
 	}
 	if p, ok := buildGo[t]; ok { // recursive type, being built
-		return func(l *lua.LState, v lua.LValue) (reflect.Value, error) { return (*p)(l, v) }, nil
+		return func(in parents, v lua.LValue) (reflect.Value, error) {
+			tbl, ok := v.(*lua.LTable)
+			if !ok {
+				return (*p)(in, v)
+			}
+			key := parent{p, tbl}
+			if in[key] {
+				return reflect.Value{}, errCycle
+			}
+			if in == nil {
+				in = parents{}
+			}
+			in[key] = true
+			defer delete(in, key)
+			return (*p)(in, v)
+		}, nil
 	}
 	var c toGo
 	buildGo[t] = &c
@@ -117,7 +153,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 	}
 	switch t.Kind() {
 	case reflect.String:
-		return func(_ *lua.LState, v lua.LValue) (reflect.Value, error) {
+		return func(_ parents, v lua.LValue) (reflect.Value, error) {
 			s, ok := v.(lua.LString)
 			if !ok {
 				return reflect.Value{}, expected("string", v)
@@ -125,7 +161,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 			return reflect.ValueOf(string(s)).Convert(t), nil
 		}, nil
 	case reflect.Bool:
-		return func(_ *lua.LState, v lua.LValue) (reflect.Value, error) {
+		return func(_ parents, v lua.LValue) (reflect.Value, error) {
 			b, ok := v.(lua.LBool)
 			if !ok {
 				return reflect.Value{}, expected("boolean", v)
@@ -133,7 +169,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 			return reflect.ValueOf(bool(b)).Convert(t), nil
 		}, nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return func(_ *lua.LState, v lua.LValue) (reflect.Value, error) {
+		return func(_ parents, v lua.LValue) (reflect.Value, error) {
 			n, ok := v.(lua.LNumber)
 			if !ok {
 				return reflect.Value{}, expected("integer", v)
@@ -146,7 +182,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 			return out, nil
 		}, nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return func(_ *lua.LState, v lua.LValue) (reflect.Value, error) {
+		return func(_ parents, v lua.LValue) (reflect.Value, error) {
 			n, ok := v.(lua.LNumber)
 			if !ok {
 				return reflect.Value{}, expected("integer", v)
@@ -159,7 +195,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 			return out, nil
 		}, nil
 	case reflect.Float32, reflect.Float64:
-		return func(_ *lua.LState, v lua.LValue) (reflect.Value, error) {
+		return func(_ parents, v lua.LValue) (reflect.Value, error) {
 			n, ok := v.(lua.LNumber)
 			if !ok {
 				return reflect.Value{}, expected("number", v)
@@ -168,7 +204,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 		}, nil
 	case reflect.Slice:
 		if t.Elem().Kind() == reflect.Uint8 { // []byte
-			return func(_ *lua.LState, v lua.LValue) (reflect.Value, error) {
+			return func(_ parents, v lua.LValue) (reflect.Value, error) {
 				s, ok := v.(lua.LString)
 				if !ok {
 					return reflect.Value{}, expected("string", v)
@@ -180,7 +216,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 		if err != nil {
 			return nil, err
 		}
-		return func(l *lua.LState, v lua.LValue) (reflect.Value, error) {
+		return func(in parents, v lua.LValue) (reflect.Value, error) {
 			if v == lua.LNil {
 				return reflect.Zero(t), nil
 			}
@@ -191,7 +227,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 			n := tbl.Len()
 			out := reflect.MakeSlice(t, n, n)
 			for i := range n {
-				e, err := elem(l, tbl.RawGetInt(i+1))
+				e, err := elem(in, tbl.RawGetInt(i+1))
 				if err != nil {
 					return reflect.Value{}, at("["+strconv.Itoa(i+1)+"]", err)
 				}
@@ -207,7 +243,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 		if err != nil {
 			return nil, err
 		}
-		return func(l *lua.LState, v lua.LValue) (reflect.Value, error) {
+		return func(in parents, v lua.LValue) (reflect.Value, error) {
 			if v == lua.LNil {
 				return reflect.Zero(t), nil
 			}
@@ -226,7 +262,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 					convErr = &convError{msg: fmt.Sprintf("expected string keys, got a %s key", k.Type())}
 					return
 				}
-				e, err := elem(l, ev)
+				e, err := elem(in, ev)
 				if err != nil {
 					convErr = at("."+string(key), err)
 					return
@@ -237,7 +273,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 		}, nil
 	case reflect.Struct:
 		if t == timeType {
-			return func(_ *lua.LState, v lua.LValue) (reflect.Value, error) {
+			return func(_ parents, v lua.LValue) (reflect.Value, error) {
 				s, ok := v.(lua.LString)
 				if !ok {
 					return reflect.Value{}, expected("time (an RFC 3339 string)", v)
@@ -259,7 +295,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 				return nil, fmt.Errorf("field %s: %w", f.name, err)
 			}
 		}
-		return func(l *lua.LState, v lua.LValue) (reflect.Value, error) {
+		return func(in parents, v lua.LValue) (reflect.Value, error) {
 			tbl, ok := v.(*lua.LTable)
 			if !ok {
 				return reflect.Value{}, expected("table", v)
@@ -270,7 +306,7 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 				if fv == lua.LNil {
 					continue // zero value
 				}
-				e, err := convs[i](l, fv)
+				e, err := convs[i](in, fv)
 				if err != nil {
 					return reflect.Value{}, at("."+f.name, err)
 				}
@@ -283,11 +319,11 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 		if err != nil {
 			return nil, err
 		}
-		return func(l *lua.LState, v lua.LValue) (reflect.Value, error) {
+		return func(in parents, v lua.LValue) (reflect.Value, error) {
 			if v == lua.LNil {
 				return reflect.Zero(t), nil
 			}
-			e, err := elem(l, v)
+			e, err := elem(in, v)
 			if err != nil {
 				return reflect.Value{}, err
 			}
@@ -299,9 +335,12 @@ func makeGoConverter(t reflect.Type) (toGo, error) {
 		if t.NumMethod() != 0 {
 			return nil, errNotSup(t)
 		}
-		return func(_ *lua.LState, v lua.LValue) (reflect.Value, error) {
+		return func(_ parents, v lua.LValue) (reflect.Value, error) {
 			if v == lua.LNil {
 				return reflect.Zero(t), nil
+			}
+			if luaconv.HasCycle(v) {
+				return reflect.Value{}, errCycle
 			}
 			return reflect.ValueOf(luaconv.ToGo(v)), nil
 		}, nil
@@ -325,7 +364,12 @@ func luaConverterLocked(t reflect.Type) (toLua, error) {
 		return c.(toLua), nil
 	}
 	if p, ok := buildLua[t]; ok { // recursive type, being built
-		return func(l *lua.LState, v reflect.Value) (lua.LValue, error) { return (*p)(l, v) }, nil
+		return func(l *lua.LState, v reflect.Value, depth int) (lua.LValue, error) {
+			if depth >= maxDepth {
+				return nil, errDepth
+			}
+			return (*p)(l, v, depth+1)
+		}, nil
 	}
 	var c toLua
 	buildLua[t] = &c
@@ -345,28 +389,28 @@ func makeLuaConverter(t reflect.Type) (toLua, error) {
 	}
 	switch t.Kind() {
 	case reflect.String:
-		return func(_ *lua.LState, v reflect.Value) (lua.LValue, error) { return lua.LString(v.String()), nil }, nil
+		return func(_ *lua.LState, v reflect.Value, _ int) (lua.LValue, error) { return lua.LString(v.String()), nil }, nil
 	case reflect.Bool:
-		return func(_ *lua.LState, v reflect.Value) (lua.LValue, error) { return lua.LBool(v.Bool()), nil }, nil
+		return func(_ *lua.LState, v reflect.Value, _ int) (lua.LValue, error) { return lua.LBool(v.Bool()), nil }, nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return func(_ *lua.LState, v reflect.Value) (lua.LValue, error) { return lua.LNumber(v.Int()), nil }, nil
+		return func(_ *lua.LState, v reflect.Value, _ int) (lua.LValue, error) { return lua.LNumber(v.Int()), nil }, nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return func(_ *lua.LState, v reflect.Value) (lua.LValue, error) { return lua.LNumber(v.Uint()), nil }, nil
+		return func(_ *lua.LState, v reflect.Value, _ int) (lua.LValue, error) { return lua.LNumber(v.Uint()), nil }, nil
 	case reflect.Float32, reflect.Float64:
-		return func(_ *lua.LState, v reflect.Value) (lua.LValue, error) { return lua.LNumber(v.Float()), nil }, nil
+		return func(_ *lua.LState, v reflect.Value, _ int) (lua.LValue, error) { return lua.LNumber(v.Float()), nil }, nil
 	case reflect.Slice, reflect.Array:
 		if t.Elem().Kind() == reflect.Uint8 && t.Kind() == reflect.Slice { // []byte
-			return func(_ *lua.LState, v reflect.Value) (lua.LValue, error) { return lua.LString(v.Bytes()), nil }, nil
+			return func(_ *lua.LState, v reflect.Value, _ int) (lua.LValue, error) { return lua.LString(v.Bytes()), nil }, nil
 		}
 		elem, err := luaConverterLocked(t.Elem())
 		if err != nil {
 			return nil, err
 		}
-		return func(l *lua.LState, v reflect.Value) (lua.LValue, error) {
+		return func(l *lua.LState, v reflect.Value, depth int) (lua.LValue, error) {
 			n := v.Len()
 			tbl := l.CreateTable(n, 0)
 			for i := range n {
-				e, err := elem(l, v.Index(i))
+				e, err := elem(l, v.Index(i), depth)
 				if err != nil {
 					return nil, at("["+strconv.Itoa(i+1)+"]", err)
 				}
@@ -382,12 +426,12 @@ func makeLuaConverter(t reflect.Type) (toLua, error) {
 		if err != nil {
 			return nil, err
 		}
-		return func(l *lua.LState, v reflect.Value) (lua.LValue, error) {
+		return func(l *lua.LState, v reflect.Value, depth int) (lua.LValue, error) {
 			tbl := l.CreateTable(0, v.Len())
 			iter := v.MapRange()
 			for iter.Next() {
 				key := iter.Key().String()
-				e, err := elem(l, iter.Value())
+				e, err := elem(l, iter.Value(), depth)
 				if err != nil {
 					return nil, at("."+key, err)
 				}
@@ -397,7 +441,7 @@ func makeLuaConverter(t reflect.Type) (toLua, error) {
 		}, nil
 	case reflect.Struct:
 		if t == timeType {
-			return func(_ *lua.LState, v reflect.Value) (lua.LValue, error) {
+			return func(_ *lua.LState, v reflect.Value, _ int) (lua.LValue, error) {
 				return lua.LString(v.Interface().(time.Time).Format(time.RFC3339Nano)), nil
 			}, nil
 		}
@@ -411,14 +455,14 @@ func makeLuaConverter(t reflect.Type) (toLua, error) {
 				return nil, fmt.Errorf("field %s: %w", f.name, err)
 			}
 		}
-		return func(l *lua.LState, v reflect.Value) (lua.LValue, error) {
+		return func(l *lua.LState, v reflect.Value, depth int) (lua.LValue, error) {
 			tbl := l.CreateTable(0, len(fields))
 			for i, f := range fields {
 				fv := v.FieldByIndex(f.index)
 				if f.omit != nil && f.omit(fv) {
 					continue
 				}
-				e, err := convs[i](l, fv)
+				e, err := convs[i](l, fv, depth)
 				if err != nil {
 					return nil, at("."+f.name, err)
 				}
@@ -431,18 +475,18 @@ func makeLuaConverter(t reflect.Type) (toLua, error) {
 		if err != nil {
 			return nil, err
 		}
-		return func(l *lua.LState, v reflect.Value) (lua.LValue, error) {
+		return func(l *lua.LState, v reflect.Value, depth int) (lua.LValue, error) {
 			if v.IsNil() {
 				return lua.LNil, nil
 			}
-			return elem(l, v.Elem())
+			return elem(l, v.Elem(), depth)
 		}, nil
 	case reflect.Interface:
-		return func(l *lua.LState, v reflect.Value) (lua.LValue, error) {
+		return func(l *lua.LState, v reflect.Value, depth int) (lua.LValue, error) {
 			if v.IsNil() {
 				return lua.LNil, nil
 			}
-			return toLuaValue(l, v.Elem().Interface())
+			return toLuaValue(l, v.Elem().Interface(), depth+1)
 		}, nil
 	}
 	return nil, errNotSup(t)
@@ -450,7 +494,10 @@ func makeLuaConverter(t reflect.Type) (toLua, error) {
 
 // toLuaValue converts any supported Go value (by its type, see the table at
 // the top) to lua.
-func toLuaValue(l *lua.LState, v any) (lua.LValue, error) {
+func toLuaValue(l *lua.LState, v any, depth int) (lua.LValue, error) {
+	if depth > maxDepth {
+		return nil, errDepth
+	}
 	switch v := v.(type) { // common ones, without reflection
 	case nil:
 		return lua.LNil, nil
@@ -465,13 +512,13 @@ func toLuaValue(l *lua.LState, v any) (lua.LValue, error) {
 	case lua.LValue:
 		return v, nil
 	case JSONValue:
-		return jsonToLua(l, reflect.ValueOf(v))
+		return jsonToLua(l, reflect.ValueOf(v), depth)
 	}
 	c, err := luaConverter(reflect.TypeOf(v))
 	if err != nil {
 		return nil, err
 	}
-	return c(l, reflect.ValueOf(v))
+	return c(l, reflect.ValueOf(v), depth)
 }
 
 type structField struct {

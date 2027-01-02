@@ -37,7 +37,7 @@ func JSON(v any) JSONValue {
 var jsonValueType = reflect.TypeFor[JSONValue]()
 
 // jsonToLua makes a JSONValue markup's encoded JSON (json_text).
-func jsonToLua(l *lua.LState, v reflect.Value) (lua.LValue, error) {
+func jsonToLua(l *lua.LState, v reflect.Value, _ int) (lua.LValue, error) {
 	j := v.Interface().(JSONValue)
 	if j.err != nil {
 		return nil, fmt.Errorf("pages.JSON: %w", j.err)

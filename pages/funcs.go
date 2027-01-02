@@ -126,7 +126,7 @@ func adapt(name string, fn any) (lua.LGFunction, error) {
 			}
 		}
 		for i, conv := range args {
-			v, err := conv(l, l.Get(i+1))
+			v, err := conv(nil, l.Get(i+1))
 			if err != nil {
 				l.RaiseError("%s: arg %d%s", name, i+1, argErr(err))
 			}
@@ -139,7 +139,7 @@ func adapt(name string, fn any) (lua.LGFunction, error) {
 		if result == nil {
 			return 0
 		}
-		v, err := result(l, out[0])
+		v, err := result(l, out[0], 0)
 		if err != nil {
 			l.RaiseError("%s: result%s", name, argErr(err))
 		}
