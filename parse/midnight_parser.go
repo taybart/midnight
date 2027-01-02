@@ -123,10 +123,12 @@ type midnightParser struct {
 	types    *Types // nil unless collecting (see midnight_types.go)
 	info     *Info  // nil unless collecting (see midnight_info.go)
 	// The function and class being parsed, and what `self` is in it (or nil).
-	fn    *FuncInfo
-	class *ClassInfo
-	self  *SelfInfo
-	table ast.Expr // the innermost table constructor, outside of functions in it
+	fn *FuncInfo
+	// The type parameters that types can use here.
+	typeScope []string
+	class     *ClassInfo
+	self      *SelfInfo
+	table     ast.Expr // the innermost table constructor, outside of functions in it
 
 	// Names declared w/ `module` at the top level, in declaration order.
 	moduleNames []string
@@ -408,13 +410,13 @@ func (p *midnightParser) popScope() {
 // functionBounds starts the scope of a function's parameters and body. The
 // returned function ends it.
 func (p *midnightParser) functionBounds() func() {
-	oldScope, oldHoisted, oldFn, oldSelf, oldTable := p.functionScope, p.hoisted, p.fn, p.self, p.table
+	oldScope, oldHoisted, oldFn, oldSelf, oldTable, oldTypes := p.functionScope, p.hoisted, p.fn, p.self, p.table, p.typeScope
 	p.fn, p.table = &FuncInfo{}, nil
 	p.functionScope, p.hoisted = len(p.scopes), 0
 	p.pushScope()
 	return func() {
 		p.popScope()
-		p.functionScope, p.hoisted, p.fn, p.self, p.table = oldScope, oldHoisted, oldFn, oldSelf, oldTable
+		p.functionScope, p.hoisted, p.fn, p.self, p.table, p.typeScope = oldScope, oldHoisted, oldFn, oldSelf, oldTable, oldTypes
 	}
 }
 

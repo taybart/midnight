@@ -1,6 +1,7 @@
 package types
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -283,4 +284,75 @@ func (f *File) typeOf(span *parse.TypeSpan) Type {
 		f.aliases[span] = l
 	}
 	return l.get()
+}
+
+// typeName checks a name in a type: that there is one, and how many types it's given.
+// (Not in comments, which often name types of a plugin that isn't there.)
+func (c *checker) typeName(ref *parse.TypeNameRef) {
+	if ref.IsDecl || ref.IsParam || ref.IsComment || basics[ref.Name] != nil {
+		return
+	}
+	if t := c.typeNamed(ref.Name, nil); t != nil {
+		named, ok := t.(*Named)
+		if ok && named.span.Type == nil { // (not one that can be counted)
+			return
+		}
+		want := 0
+		if ok {
+			want = len(named.span.Params)
+		}
+		if ref.Args > want {
+			takes := fmt.Sprintf("takes %d type arguments", want)
+			if want == 0 {
+				takes = "doesn't take type arguments"
+			} else if want == 1 {
+				takes = "takes 1 type argument"
+			}
+			c.report(ref.Start, ref.End, RuleArguments, "'%s' %s, but got %d", ref.Name, takes, ref.Args)
+		}
+		return
+	}
+
+	if module, name, ok := strings.Cut(ref.Name, "."); ok {
+		m := c.moduleNamed(module)
+		if m == nil || m.IsBroken {
+			return
+		}
+		c.report(ref.Start, ref.End, RuleTypeName, "no type '%s' in '%s'%s", name, module, suggestType(name, m.typeItems()))
+		return
+	}
+	if c.global(ref.Name) != nil || slices.ContainsFunc(c.Symbols.Decls, func(d parse.SymbolDecl) bool { return d.Name == ref.Name && d.Require != "" }) {
+		return // (from a file that isn't known)
+	}
+	// (`---@generic T` doesn't say where T can be used)
+	if slices.ContainsFunc(c.Types.Spans, func(span parse.TypeSpan) bool { return span.End == 0 && slices.Contains(span.Params, ref.Name) }) {
+		return
+	}
+	modules := []string{"midnight.markup"}
+	for _, d := range c.Symbols.Decls {
+		if d.Require != "" {
+			modules = append(modules, d.Require)
+		}
+	}
+	for _, module := range modules {
+		if m := c.module(module); m != nil && m.ownType(ref.Name, nil) != nil {
+			c.report(ref.Start, ref.End, RuleTypeName, "no type '%s' here (it's in '%s')", ref.Name, module)
+			return
+		}
+	}
+	if len(ref.Name) == 1 {
+		c.report(ref.Start, ref.End, RuleTypeName, "no type '%s' (to make it a type parameter, put <%s> after the name of the function or type)", ref.Name, ref.Name)
+		return
+	}
+	c.report(ref.Start, ref.End, RuleTypeName, "no type '%s'%s", ref.Name, suggestType(ref.Name, c.completeType("")))
+}
+
+func suggestType(name string, types []Item) string {
+	members := []*Member{}
+	for _, item := range types {
+		if item.Kind != ItemVariable {
+			members = append(members, &Member{Name: item.Name})
+		}
+	}
+	return suggest(name, members)
 }

@@ -170,6 +170,12 @@ type TypeNameRef struct {
 	Name       string // (dotted, ex. `http.Request`)
 	Start, End int
 	IsDecl     bool
+	// It's a type parameter of a function or type that it's in.
+	IsParam bool
+	// It's in a `---@` comment.
+	IsComment bool
+	// How many types it's given: 2 for `Map<K, V>`.
+	Args int
 }
 
 type CursorKind int
@@ -321,6 +327,7 @@ func (p *midnightParser) recordTypeName(name string, start int, isDecl bool) {
 	}
 	p.info.TypeNames = append(p.info.TypeNames, TypeNameRef{
 		Name: name, Start: start, End: p.tokens[p.index-1].End, IsDecl: isDecl,
+		IsParam: slices.Contains(p.typeScope, name),
 	})
 }
 

@@ -11,6 +11,8 @@
 package parse
 
 import (
+	"slices"
+
 	"github.com/taybart/midnight/ast"
 )
 
@@ -99,6 +101,10 @@ func (p *midnightParser) isArrowAfter(index int) bool {
 	oldIndex, oldCur := p.index, p.cur
 	defer func() { p.index, p.cur = oldIndex, oldCur }()
 	p.index, p.cur = index, p.tokens[index]
+	if p.info != nil { // (they're recorded when it's parsed)
+		names := len(p.info.TypeNames)
+		defer func() { p.info.TypeNames = p.info.TypeNames[:names] }()
+	}
 	_, ok := p.attempt(func() ast.Expr {
 		p.consume() // :
 		p.returnType(false)
@@ -115,6 +121,7 @@ func (p *midnightParser) typeParams() {
 	span := TypeSpan{Start: p.typeStart()}
 	span.Params = p.typeParamList()
 	p.fn.TypeParams = span.Params
+	p.typeScope = append(slices.Clip(p.typeScope), span.Params...) // (until the function ends)
 	p.recordType(span)
 }
 
@@ -148,7 +155,10 @@ func (p *midnightParser) typeDeclaration() {
 		span.Params = p.typeParamList()
 	}
 	p.expect("=")
+	oldScope := p.typeScope
+	p.typeScope = append(slices.Clip(p.typeScope), span.Params...)
 	span.Type = p.typeExpr()
+	p.typeScope = oldScope
 	p.recordType(span)
 }
 
@@ -327,8 +337,15 @@ func (p *midnightParser) namedType() TypeExpr {
 		if midnightBuiltinTypes[t.Name] {
 			p.throw(line, "type '%s' doesn't take parameters", t.Name)
 		}
+		name := 0 // (the types in `<>` are recorded after it)
+		if p.info != nil {
+			name = len(p.info.TypeNames) - 1
+		}
 		p.consume()
 		p.list(func() { t.Args = append(t.Args, p.typeExpr()) })
+		if p.info != nil {
+			p.info.TypeNames[name].Args = len(t.Args)
+		}
 		p.closeAngle()
 	}
 	return t

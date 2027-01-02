@@ -510,6 +510,9 @@ global app: { user: (id: string) -> User? } = {}
   `=` or `<` follow (`type(x)` is still a call), and `as` is only a cast on the
   same line as the value before it.
 - Arrow functions can't have type parameters (`<T>(x) -> x` is markup).
+- What a type parameter is comes from the call's arguments, so in
+  `map(todos, (t) -> t.title)`, `t` is a `Todo`. That also works for functions in a
+  table of options, and for components (`<List items={todos} render={(t) -> ...}/>`).
 
 ## Go API
 

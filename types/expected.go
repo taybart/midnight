@@ -48,7 +48,7 @@ func (f *File) setExpected() {
 	}
 	for _, element := range f.info.Elements {
 		f.expect(element.Props, func() Type {
-			if p := f.props(element.Tag); p != nil {
+			if p := f.props(element.Tag, element.Props); p != nil {
 				return p.Type
 			}
 			return Any

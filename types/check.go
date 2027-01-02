@@ -37,10 +37,11 @@ const (
 	RuleType      = "type"          // a value of the wrong type
 	RuleField     = "unknown-field" // a field that doesn't exist
 	RuleMissing   = "missing-field"
-	RuleNil       = "nil"        // a value that can be nil, where it has to be there
-	RuleReturn    = "return"     // how many values a function returns
-	RuleMatch     = "match"      // a `match` without all the values there can be
-	RuleConvert   = "conversion" // arithmetic with a string
+	RuleTypeName  = "unknown-type" // the name of a type that doesn't exist
+	RuleNil       = "nil"          // a value that can be nil, where it has to be there
+	RuleReturn    = "return"       // how many values a function returns
+	RuleMatch     = "match"        // a `match` without all the values there can be
+	RuleConvert   = "conversion"   // arithmetic with a string
 )
 
 type checker struct {
@@ -110,6 +111,9 @@ func (f *File) Problems() []Problem {
 	}
 	for i := range f.info.Elements {
 		c.element(&f.info.Elements[i])
+	}
+	for i := range f.info.TypeNames {
+		c.typeName(&f.info.TypeNames[i])
 	}
 	for _, pair := range f.info.Compares {
 		c.compare(pair[0], pair[1])
@@ -434,7 +438,7 @@ func (c *checker) isModule(e ast.Expr) bool {
 func suggest(name string, members []*Member) string {
 	best, distance := "", min(len(name)/3+1, 3)
 	for _, m := range members {
-		if d := editDistance(name, m.Name); d < distance || d == distance && best == "" {
+		if d := editDistance(name, m.Name); d*2 <= len(name) && (d < distance || d == distance && best == "") {
 			best, distance = m.Name, d
 		}
 	}

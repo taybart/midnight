@@ -25,6 +25,7 @@ Rules:
   nil            using a value that can be nil without checking it
   unknown-field  a field that doesn't exist
   missing-field  a table without a field that its type needs
+  unknown-type   the name of a type that doesn't exist
   return         a function that returns more or fewer values than it says
   match          a match on one of a few values that doesn't have all of them
   conversion     arithmetic with a string, which is converted every time

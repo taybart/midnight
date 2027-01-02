@@ -12,15 +12,18 @@ import (
 // too, since both came with step 7 of the plan.)
 
 // props returns the parameter that a component gets its props as, or nil. When it isn't
-// annotated, its type is what it destructures.
-func (f *File) props(tag ast.Expr) *Param {
+// annotated, its type is what it destructures. What it's given says what its type
+// parameters are.
+func (f *File) props(tag ast.Expr, given *ast.TableExpr) *Param {
 	fn := onlyFunc(f.expr(tag))
 	if fn == nil || fn.HasSelf || fn.HasOverloads || len(fn.Params) == 0 {
 		return nil
 	}
 	p := fn.Params[0]
 	if len(fn.TypeParams) > 0 {
-		p.Type = bind(p.Type, newVars(fn))
+		vars := newVars(fn)
+		f.inferValues(p.Type, given, vars)
+		p.Type = bind(p.Type, vars)
 	}
 	if p.IsInferred && isAny(p.Type) {
 		if p.names == nil {
@@ -82,7 +85,7 @@ func (f *File) completeProp(e ast.Expr) []Item {
 
 // element checks the props of a component.
 func (c *checker) element(e *parse.ElementInfo) {
-	p := c.props(e.Tag)
+	p := c.props(e.Tag, e.Props)
 	if p == nil {
 		return
 	}

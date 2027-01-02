@@ -228,9 +228,7 @@ func (f *File) callReturns(call *ast.FuncCallExpr) returns {
 	}
 	vars := f.arguments(call, fn, shift, -1)
 	for i, arg := range call.Args {
-		if _, ok := arg.(*ast.FunctionExpr); ok {
-			unify(fn.param(i+shift), f.expr(arg), vars, 0)
-		}
+		f.inferFuncs(fn.param(i+shift), arg, vars)
 	}
 	list := make([]Type, len(r.list))
 	for i, t := range r.list {
@@ -252,41 +250,6 @@ func (f *File) calledGlobal(call *ast.FuncCallExpr) string {
 		return ""
 	}
 	return name.Value
-}
-
-// arguments works out a function's type parameters from a call's arguments,
-// except the one at index skip and functions (whose parameters depend on them).
-func (f *File) arguments(call *ast.FuncCallExpr, fn *Func, shift, skip int) map[string]Type {
-	vars := newVars(fn)
-	if shift == 1 && call.Receiver != nil && len(fn.Params) > 0 {
-		unify(fn.Params[0].Type, f.expr(call.Receiver), vars, 0)
-	}
-	for i, arg := range call.Args {
-		if _, ok := arg.(*ast.FunctionExpr); !ok && i != skip {
-			unify(fn.param(i+shift), f.expr(arg), vars, 0)
-		}
-	}
-	return vars
-}
-
-func newVars(fn *Func) map[string]Type {
-	vars := map[string]Type{}
-	for _, name := range fn.TypeParams {
-		vars[name] = nil
-	}
-	return vars
-}
-
-// bind replaces the type parameters in t. The ones that aren't known are any.
-func bind(t Type, vars map[string]Type) Type {
-	all := map[string]Type{}
-	for name, v := range vars {
-		if v == nil {
-			v = Any
-		}
-		all[name] = v
-	}
-	return substitute(t, all)
 }
 
 // setmetatable makes a table inherit from the metatable's `__index`, and returns

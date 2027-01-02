@@ -301,7 +301,7 @@ func (a *annotator) typeName(name string, start, end int, isDecl bool) {
 		}
 		a.info.Cursor = &parse.Cursor{Kind: parse.CursorType, Module: module}
 	}
-	a.info.TypeNames = append(a.info.TypeNames, parse.TypeNameRef{Name: name, Start: start, End: end, IsDecl: isDecl})
+	a.info.TypeNames = append(a.info.TypeNames, parse.TypeNameRef{Name: name, Start: start, End: end, IsDecl: isDecl, IsComment: true})
 }
 
 // lineIndex finds the (1-based) line of an offset, and the other way around.

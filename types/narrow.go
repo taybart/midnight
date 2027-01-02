@@ -298,7 +298,10 @@ func (f *File) HasTypes(start, end int) bool {
 // value isn't.
 func (c *checker) canBeNil(e ast.Expr) bool {
 	t := c.expr(e)
-	return hasNil(t) && t != Type(Nil) && !slices.ContainsFunc(partsOf(t), isAny) && c.saysNil(e, 0)
+	return hasNil(t) && t != Type(Nil) && c.saysNil(e, 0) && !slices.ContainsFunc(partsOf(t), func(t Type) bool {
+		_, isVar := t.(*Var)
+		return isAny(t) && !isVar // (`T?` does say it)
+	})
 }
 
 func (c *checker) saysNil(e ast.Expr, depth int) bool {

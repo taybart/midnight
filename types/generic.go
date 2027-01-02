@@ -1,6 +1,12 @@
 package types
 
-import "strings"
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/taybart/midnight/ast"
+)
 
 // Type parameters: working out what they are from a call's arguments (unify),
 // and replacing them (substitute).
@@ -70,6 +76,12 @@ func substitute(t Type, vars map[string]Type) Type {
 			return &Named{Name: t.Name, Args: each(t.Args), file: t.file, span: t.span}
 		}
 	case *Func:
+		if slices.ContainsFunc(t.TypeParams, func(name string) bool { return vars[name] != nil }) {
+			vars = maps.Clone(vars) // (its own ones, with the same name)
+			for _, name := range t.TypeParams {
+				delete(vars, name)
+			}
+		}
 		out := *t
 		out.Params = make([]Param, len(t.Params))
 		for i, p := range t.Params {
@@ -117,7 +129,7 @@ func unify(param, arg Type, vars map[string]Type, depth int) {
 		if old, ok := vars[param.Name]; ok {
 			if old == nil {
 				vars[param.Name] = arg
-			} else if arg != Type(Any) {
+			} else { // (with an any in it, it could be anything)
 				vars[param.Name] = union(old, arg)
 			}
 		}
@@ -138,6 +150,13 @@ func unify(param, arg Type, vars map[string]Type, depth int) {
 		}
 	case *Func:
 		if fn, ok := expand(arg).(*Func); ok {
+			if len(fn.TypeParams) > 0 { // (`map(list, first)`: what first's are here)
+				own := newVars(fn)
+				for i := range min(len(fn.Params), len(param.Params)) {
+					unify(fn.Params[i].Type, bind(param.Params[i].Type, vars), own, depth+1)
+				}
+				fn = bind(&Func{Params: fn.Params, rets: fn.rets}, own).(*Func)
+			}
 			for i := range min(len(fn.Params), len(param.Params)) {
 				if fn.Params[i].Type != Type(Any) {
 					unify(param.Params[i].Type, fn.Params[i].Type, vars, depth+1)
@@ -165,3 +184,120 @@ func unify(param, arg Type, vars map[string]Type, depth int) {
 		}
 	}
 }
+
+func newVars(fn *Func) map[string]Type {
+	vars := map[string]Type{}
+	for _, name := range fn.TypeParams {
+		vars[name] = nil
+	}
+	return vars
+}
+
+// bind replaces the type parameters in t. The ones that aren't known are any.
+func bind(t Type, vars map[string]Type) Type {
+	all := map[string]Type{}
+	for name, v := range vars {
+		if v == nil {
+			v = Any
+		}
+		all[name] = v
+	}
+	return substitute(t, all)
+}
+
+/* Calls {{{ */
+
+// What a function written in an argument takes depends on the type parameters, and
+// what it returns can say what they are. So they're worked out from everything else
+// first (inferValues), and then from functions, from left to right (inferFuncs).
+
+// arguments works out a function's type parameters from a call's arguments, for the one
+// at index skip (or -1 for all of them, without what functions return).
+func (f *File) arguments(call *ast.FuncCallExpr, fn *Func, shift, skip int) map[string]Type {
+	vars := newVars(fn)
+	if shift == 1 && call.Receiver != nil && len(fn.Params) > 0 {
+		unify(fn.Params[0].Type, f.expr(call.Receiver), vars, 0)
+	}
+	for i, arg := range call.Args {
+		_, isTable := arg.(*ast.TableExpr)
+		if i != skip || isTable && hasFunc(f, arg) {
+			f.inferValues(fn.param(i+shift), arg, vars)
+		}
+		if r, ok := f.multiple(arg); ok && i == len(call.Args)-1 && i != skip { // (`f(g())`)
+			for n := 1; n < len(r.list); n++ {
+				unify(fn.param(i+shift+n), r.list[n], vars, 0)
+			}
+		}
+	}
+	for i := range max(skip, 0) {
+		f.inferFuncs(fn.param(i+shift), call.Args[i], vars)
+	}
+	return vars
+}
+
+// inferValues finds type parameters in param from e, without the functions in it.
+func (f *File) inferValues(param Type, e ast.Expr, vars map[string]Type) {
+	e = unfreeze(e)
+	if !hasFunc(f, e) {
+		unify(param, f.expr(e), vars, 0)
+	} else if table, ok := e.(*ast.TableExpr); ok {
+		eachField(param, table, func(t Type, value ast.Expr) { f.inferValues(t, value, vars) })
+	}
+}
+
+// inferFuncs finds the rest of them, from the functions in e.
+func (f *File) inferFuncs(param Type, e ast.Expr, vars map[string]Type) {
+	e = unfreeze(e)
+	if !hasFunc(f, e) {
+		return
+	}
+	table, ok := e.(*ast.TableExpr)
+	if _, isVar := param.(*Var); !ok || isVar {
+		unify(param, f.expr(e), vars, 0)
+		return
+	}
+	eachField(param, table, func(t Type, value ast.Expr) { f.inferFuncs(t, value, vars) })
+}
+
+// eachField calls do with each value in a table constructor, and its type in t.
+func eachField(t Type, e *ast.TableExpr, do func(Type, ast.Expr)) {
+	for _, part := range partsOf(t) {
+		table, ok := expand(part).(*Table)
+		if !ok {
+			continue
+		}
+		for _, field := range e.Fields {
+			if field.Key == nil {
+				do(table.valueFor(Number), field.Value)
+			} else if key, ok := field.Key.(*ast.StringExpr); !ok {
+				do(table.Value, field.Value)
+			} else if m := Find(table, key.Value); m != nil {
+				do(m.Type(), field.Value)
+			} else {
+				do(table.valueFor(String), field.Value)
+			}
+		}
+	}
+}
+
+// hasFunc reports whether e is a function, or has one in it that e's type depends on.
+func hasFunc(f *File, e ast.Expr) bool {
+	if f.info.Casts[e] != nil {
+		return false
+	}
+	has := func(e ast.Expr) bool { return hasFunc(f, unfreeze(e)) }
+	if slices.ContainsFunc(f.info.Choices[e], has) {
+		return true
+	}
+	switch e := e.(type) {
+	case *ast.FunctionExpr:
+		return true
+	case *ast.LogicalOpExpr:
+		return has(e.Lhs) || has(e.Rhs)
+	case *ast.TableExpr:
+		return f.info.Classes[e] == nil && slices.ContainsFunc(e.Fields, func(field *ast.Field) bool { return has(field.Value) })
+	}
+	return false
+}
+
+/* }}} */

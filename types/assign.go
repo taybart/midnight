@@ -143,6 +143,17 @@ func canBe(from, to Type, depth int) bool {
 	if depth > 5 || isAny(from) || isAny(to) {
 		return true
 	}
+	if a, ok := from.(*Named); ok && len(a.Args) > 0 {
+		// (`Box<string>` isn't a `Box<number>`, even where that's only in functions)
+		b, ok := to.(*Named)
+		if _, isUnion := expand(a).(*Union); ok && !isUnion && a.span == b.span {
+			for i := range min(len(a.Args), len(b.Args)) {
+				if !canBe(a.Args[i], b.Args[i], depth+1) {
+					return false
+				}
+			}
+		}
+	}
 	from, to = expand(from), expand(to)
 	if from == to || from == Type(Never) {
 		return true

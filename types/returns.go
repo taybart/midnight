@@ -55,6 +55,15 @@ func (c *checker) returned(exprs []ast.Expr, want returns, info *parse.FuncInfo)
 			c.report(c.info.Spans[e][0], c.info.Spans[exprs[last]][1], RuleReturn, "this returns %d, but the function returns %s", len(exprs), n)
 			return
 		}
+		if v, ok := want.at(i).(*Var); ok {
+			// (what T is depends on the call, so only nil is certainly wrong)
+			if _, isNil := e.(*ast.NilExpr); isNil && c.info.Casts[e] == nil {
+				c.at(e, RuleType, "%s should be %s, not nil (or return %s?)", what(i), v, v)
+			} else if c.canBeNil(e) {
+				c.atNil(e, func() { c.at(e, RuleNil, "%s should be %s, but this can be nil", what(i), v) }, false)
+			}
+			continue
+		}
 		c.value(e, want.at(i), what(i))
 	}
 	if !isMultiple {
@@ -77,7 +86,7 @@ func missingReturn(want returns, n int) Type {
 		if t == Type(Never) {
 			return nil
 		}
-		if !acceptsNil(t) {
+		if _, isVar := t.(*Var); isVar || !acceptsNil(t) {
 			return t
 		}
 	}
